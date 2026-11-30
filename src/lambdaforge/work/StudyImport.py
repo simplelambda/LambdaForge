@@ -239,6 +239,42 @@ def _verify(root: Path) -> tuple[dict[str, Any], dict[str, Any], str]:
     return manifest, result, package_id
 
 
+def verified_selection_source(execution: Path, source: Mapping[str, Any]) -> dict[str, Any]:
+    """Attest the portable producer metadata needed for an artifact selection."""
+    from lambdaforge.work.result_projection import owned, projection, read_mapping
+
+    package = execution.parent
+    registered = package.parent
+    receipt = _mapping(owned(registered, "import.json"))
+    manifest = _mapping(owned(package, "manifest.json"))
+    package_id = hashlib.sha256(_encoded(manifest)).hexdigest()
+    if (
+        receipt.get("study_import_version") != 1
+        or receipt.get("evidence_root") != "portable/execution"
+        or receipt.get("will_execute") is not False
+        or receipt.get("package_id") != package_id
+        or manifest.get("finalized") is not True
+        or receipt.get("execution_id") != source.get("execution_id")
+        or receipt.get("scientific_fingerprint") != source.get("scientific_fingerprint")
+        or manifest.get("execution_id") != receipt["execution_id"]
+        or manifest.get("scientific_fingerprint") != receipt["scientific_fingerprint"]
+    ):
+        raise ValueError("Imported model source has no matching finalized import receipt.")
+    inventory = {row["path"]: row for row in manifest["inventory"]}
+    for filename in ("result.json", "execution.json", "configuration.json"):
+        path = owned(execution, filename)
+        expected = inventory.get(f"execution/{filename}", {})
+        raw = path.read_bytes()
+        if (len(raw), hashlib.sha256(raw).hexdigest()) != (
+            expected.get("size_bytes"),
+            expected.get("sha256"),
+        ):
+            raise ValueError("Imported model source metadata differs from its inventory.")
+    verified = read_mapping(owned(execution, "result.json"), aggregate=True)
+    projection(execution, verified)
+    return verified
+
+
 def relative_run_path(run: Mapping[str, Any]) -> Path:
     """Resolve only the native logical Run/Attempt shape, not an imported machine path."""
     run_id = run.get("run_id")

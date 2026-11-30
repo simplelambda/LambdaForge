@@ -2,7 +2,7 @@
 
 import copy
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -25,8 +25,15 @@ class ExecutionBundle:
     shared_inputs: tuple[Mapping[str, Any], ...] = ()
     product_inputs: tuple[Mapping[str, Any], ...] = ()
     result_inputs: tuple[Mapping[str, Any], ...] = ()
+    dataset_input_ids: Mapping[str, str] = field(default_factory=dict)
+    result_plan: tuple[Mapping[str, Any], ...] = ()
+    configuration_preview: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "dataset_input_ids", FrozenJsonMapping(self.dataset_input_ids))
+        object.__setattr__(
+            self, "result_plan", tuple(FrozenJsonMapping(row) for row in self.result_plan)
+        )
         if self.environment_policy is not None:
             object.__setattr__(
                 self,
@@ -47,6 +54,7 @@ class ExecutionBundle:
 
     def to_dict(self) -> dict[str, Any]:
         """Return a portable bundle description."""
+        dataset_ids = dict(self.dataset_input_ids)
         return {
             "bundle_id": self.bundle_id,
             "directory": str(self.directory),
@@ -67,5 +75,9 @@ class ExecutionBundle:
                 {"result_inputs": [dict(value) for value in self.result_inputs]}
                 if self.result_inputs
                 else {}
+            ),
+            **({"dataset_input_ids": dataset_ids} if dataset_ids else {}),
+            **(
+                {"result_plan": [dict(row) for row in self.result_plan]} if self.result_plan else {}
             ),
         }

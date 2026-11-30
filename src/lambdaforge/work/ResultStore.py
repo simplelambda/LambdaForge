@@ -223,6 +223,19 @@ class ResultStore:
             raise ValueError("Execution manifest cannot be symbolic.")
         return self._evidence_dir(manifest)
 
+    def model_selection(self, selector: str, policy: Any, *, name: str, contract: str) -> Any:
+        """Select from a native Execution or an attested import, not an arbitrary directory."""
+        from lambdaforge.products.selection import select_models
+
+        selected = self.select(selector)
+        return select_models(
+            selected,
+            self._evidence_dir(Path(selected["_manifest_path"])),
+            policy,
+            name=name,
+            contract=contract,
+        )
+
     def import_export(
         self, source: str | Path, *, product_root: str | Path | None = None, apply: bool = False
     ) -> dict[str, Any]:
@@ -397,8 +410,17 @@ class ResultStore:
     @staticmethod
     def _validate_deletion(selected: Mapping[str, Any], directory: Path) -> None:
         """Require persisted ownership and terminal state, not a guessed observer status."""
+        from lambdaforge.controlplane.ClusterCatalog import ClusterCatalog
+        from lambdaforge.controlplane.JobService import JobService
         from lambdaforge.work.StudySeriesStore import StudySeriesStore
 
+        evidence = directory / "portable/execution" if selected.get("imported") else directory
+        catalog = ClusterCatalog.load(project=ProjectContext.discover(directory))
+        consumers = JobService(catalog).result_path_dependents(evidence)
+        if consumers:
+            raise ValueError(
+                "Evidence is retained by historical input consumers: " + ", ".join(consumers)
+            )
         dependents = StudySeriesStore.execution_dependents(
             directory.parent.parent, str(selected.get("execution_id", ""))
         )
@@ -426,8 +448,6 @@ class ResultStore:
 
             job_id = read_owned_json(origin).get("job_id")
             if job_id:
-                from lambdaforge.ProjectContext import ProjectContext
-
                 retained = StudySeriesStore(ProjectContext.discover(directory)).job_references()
                 if job_id in retained:
                     raise ValueError(

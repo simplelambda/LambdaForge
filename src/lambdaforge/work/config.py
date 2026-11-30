@@ -8,7 +8,6 @@ import inspect
 import itertools
 import json
 import math
-import os
 import types
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -26,6 +25,7 @@ from lambdaforge.hpo.ParameterSpace import ParameterSpace
 from lambdaforge.metrics.MetricRegistry import MetricRegistry
 from lambdaforge.ProjectContext import ProjectContext
 from lambdaforge.reproducibility.SeedProvider import SeedIdentity, SeedProvider
+from lambdaforge.work.dataset_inputs import DatasetLookup, dataset_reference, registered_dataset_id
 from lambdaforge.work.design import (
     EvidenceKind,
     EvidencePlan,
@@ -219,9 +219,13 @@ class WorkConfig:
     source: Path | None = None
     raw: Mapping[str, Any] = field(default_factory=dict)
     recovery_file_bindings: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    operational_recovery: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "raw", immutable_mapping(self.raw))
+        object.__setattr__(
+            self, "operational_recovery", immutable_mapping(self.operational_recovery)
+        )
         object.__setattr__(
             self, "recovery_file_bindings", immutable_mapping(self.recovery_file_bindings)
         )
@@ -233,6 +237,7 @@ class WorkConfig:
         *,
         input_pins: Path | None = None,
         input_bindings: Mapping[str, Any] | None = None,
+        dataset_lookup: DatasetLookup | None = None,
     ) -> WorkConfig:
         """Parse and validate one current Work YAML document."""
         source = Path(path).expanduser().resolve()
@@ -254,7 +259,7 @@ class WorkConfig:
             if set(frozen) != {"authored", "pinned"} or frozen["authored"] != value:
                 raise ValueError("Authored configuration changed after dependency resolution.")
             value = frozen["pinned"]
-        return cls.from_mapping(value, source=source)
+        return cls.from_mapping(value, source=source, dataset_lookup=dataset_lookup)
 
     @classmethod
     def from_mapping(
@@ -263,6 +268,7 @@ class WorkConfig:
         *,
         source: str | Path | None = None,
         seed_namespace: str | None = None,
+        dataset_lookup: DatasetLookup | None = None,
     ) -> WorkConfig:
         """Normalize Work YAML; owned recovery may retain its original seed namespace.
 
@@ -380,17 +386,19 @@ class WorkConfig:
                 and definition.objective is None
             ):
                 raise ValueError("StudyDecision publication requires an explicit objective.")
-        errors = config.validation_errors(check_inputs=True)
+        errors = config.validation_errors(check_inputs=True, dataset_lookup=dataset_lookup)
         if errors:
             raise ValueError("Invalid Work configuration:\n  - " + "\n  - ".join(errors))
         return config
 
     @classmethod
-    def validate_file(cls, path: str | Path) -> WorkValidationReport:
+    def validate_file(
+        cls, path: str | Path, *, dataset_lookup: DatasetLookup | None = None
+    ) -> WorkValidationReport:
         """Return all locally discoverable errors without launching a job."""
         source = Path(path).expanduser().resolve()
         try:
-            config = cls.from_yaml(source)
+            config = cls.from_yaml(source, dataset_lookup=dataset_lookup)
         except Exception as error:
             message = (
                 str(error)
@@ -398,18 +406,19 @@ class WorkConfig:
                 else f"{type(error).__name__}: {error}"
             )
             return WorkValidationReport(source, None, False, (message,))
-        errors = config.validation_errors(check_inputs=True)
         classes = tuple(run.work_class for level in config.levels for run in level.runs)
         return WorkValidationReport(
             source,
             config.name,
-            not errors,
-            tuple(errors),
+            True,
+            (),
             classes,
             config.preflight(),
         )
 
-    def validation_errors(self, *, check_inputs: bool) -> list[str]:
+    def validation_errors(
+        self, *, check_inputs: bool, dataset_lookup: DatasetLookup | None = None
+    ) -> list[str]:
         """Validate Work inheritance, signatures, types, markers and references."""
         errors: list[str] = []
         prior: dict[str, RunDefinition] = {}
@@ -478,25 +487,12 @@ class WorkConfig:
                             )
                     if "dataset" in marker and check_inputs:
                         try:
-                            from lambdaforge.data.DatasetReference import DatasetReference
-                            from lambdaforge.data.DatasetRegistry import DatasetRegistry
-
                             source_dir = self.source.parent if self.source else Path.cwd()
-                            configured = str(marker["dataset"])
-                            reference = (
-                                configured
-                                if configured.startswith("dataset:")
-                                else f"dataset:{configured}"
-                            )
-                            parsed = DatasetReference.parse(reference)
-                            if "@" not in parsed.selector:
-                                raise ValueError(
-                                    "Work dataset inputs require an exact NAME@VERSION selector."
-                                )
-                            registry_path = os.environ.get(
-                                "LAMBDAFORGE_DATASET_REGISTRY"
-                            ) or DatasetRegistry.project_path(source_dir)
-                            DatasetRegistry(registry_path).get(parsed.selector)
+                            selector = dataset_reference(marker["dataset"]).selector
+                            if dataset_lookup is None:
+                                registered_dataset_id(source_dir, selector, check_placement=True)
+                            else:
+                                dataset_lookup(selector)
                         except Exception as error:
                             errors.append(
                                 f"Parameter {parameter!r} dataset cannot be resolved: {error}"

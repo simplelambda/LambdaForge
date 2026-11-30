@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -167,6 +168,87 @@ class ExecutionQueue:
             item = {"job_id": job_id, "blockers": before, "phase": "pending"}
             document["entries"].append(item)
             return dict(item)
+
+    @staticmethod
+    def read_job_metadata(path: Path) -> tuple[dict[str, Any] | None, str | None]:
+        """Read bounded operational JSON; invalid observations never prove completion."""
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            return None, None
+        except OSError as error:
+            raise ValueError(
+                f"Cannot safely inspect queue metadata {path}: {error.strerror}"
+            ) from None
+        with os.fdopen(fd, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise ValueError(f"Queue metadata must be a regular file: {path}")
+            raw = stream.read(1048577)
+        if len(raw) > 1048576:
+            raise ValueError(f"Oversized queue metadata: {path}")
+        try:
+            value = json.loads(raw)
+        except (ValueError, UnicodeError):
+            return None, f"Unreadable JSON in {path}; predecessor remains unknown"
+        if not isinstance(value, dict) or not value:
+            return None, f"Invalid Job metadata in {path}; predecessor remains unknown"
+        return value, None
+
+    def predecessors(self, job_id: str, blockers: Sequence[str]) -> list[str]:
+        """Discover owned predecessors, retaining unreadable states through request ownership."""
+        self.check_id(job_id)
+        before = {self.check_id(value) for value in blockers}
+        settled = {
+            row["job_id"]
+            for row in self.snapshot()["entries"]
+            if row["phase"] in {"aborted", "released"}
+        }
+        if not self.jobs.is_dir():
+            return sorted(before)
+        for child in self.jobs.iterdir():
+            if child.name == job_id or not child.name.startswith("job-") or child.name in settled:
+                continue
+            if child.is_symlink():
+                raise ValueError(f"Unsafe queue predecessor workspace: {child}")
+            if not child.is_dir():
+                continue
+            self.check_id(child.name)
+            value, state_error = self.read_job_metadata(child / "state.json")
+            if value is not None and value.get("job_id") != child.name:
+                raise ValueError(f"Queue predecessor ownership mismatch: {child / 'state.json'}")
+            placement = value.get("cluster") if value is not None else None
+            if not isinstance(placement, str) or not placement:
+                owner, request_error = self.read_job_metadata(child / "request.json")
+                if owner is None:
+                    if value is None and state_error is None and request_error is None:
+                        continue  # Not yet a native owned Job workspace.
+                    raise ValueError(
+                        f"Cannot establish queue predecessor ownership for {child.name}: "
+                        f"{state_error or request_error or 'missing placement metadata'}. "
+                        f"Inspect {child / 'state.json'} and {child / 'request.json'}; "
+                        "no ticket was registered and no predecessor was treated as complete."
+                    )
+                placement = owner.get("cluster")
+                if (
+                    owner.get("job_id") != child.name
+                    or not isinstance(placement, str)
+                    or not placement
+                ):
+                    raise ValueError(
+                        f"Corrupt predecessor placement ownership: {child / 'request.json'}"
+                    )
+            if placement != self.placement:
+                continue
+            if (
+                value is None
+                or value.get("state") not in self.TERMINAL
+                or (
+                    not value.get("scientific_cleanup_complete")
+                    and (value.get("supervisor_identity") or value.get("process_identity"))
+                )
+            ):
+                before.add(child.name)
+        return sorted(before)
 
     def mark(self, job_id: str, phase: str) -> None:
         """Abort only an unstarted ticket; a dispatched Job needs native cancellation."""

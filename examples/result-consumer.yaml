@@ -1,0 +1,12 @@
+name: evaluate-reference
+run: examples.result_dependency.Consumer
+with:
+  reference:
+    result:
+      execution: encoder-reference
+      artifacts: [checkpoint, validation-predictions]
+seeds: [2, 3, 5, 7]
+sweep:
+  space:
+    variant: {values: [1, 2]}
+resources: {cpu: 1}

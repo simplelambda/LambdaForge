@@ -49,7 +49,8 @@ class DataScreen(Vertical):
                 id="screen-filter",
                 disabled=not self.FILTERABLE,
             ),
-            DataTable(id="screen-table", cursor_type="row", zebra_stripes=True),
+            *self.controls(),
+            self.table_widget(),
             Static(
                 "Select a row for details. Press ? for contextual help.",
                 id="screen-detail",
@@ -62,6 +63,12 @@ class DataScreen(Vertical):
                 classes="freshness-line",
             ),
         )
+
+    def controls(self) -> ComposeResult:
+        yield from ()
+
+    def table_widget(self) -> DataTable[Any]:
+        return DataTable(id="screen-table", cursor_type="row", zebra_stripes=True)
 
     def on_mount(self) -> None:
         # LambdaForgeApp mounts every root browser once, then reveals only one.  Loading

@@ -12,6 +12,63 @@ metadata rather than invented release numbers.
 
 ### Added
 
+- Preview/apply reconciliation for orphaned GPU startup reservations. Workspace deletion now
+  reconciles verified reservations before discarding ownership evidence; Study status explains
+  who is blocking admission when the coordinator is running without active Runs.
+
+- Resumable validation-gated JTT rounds and native PyTorch epoch checkpoints with separate
+  latest/resume and best/inference state. Added frozen-group diagnostics and portable
+  superlevel merge trees that can answer threshold queries without fitting again.
+
+- Native grouped CV with frozen dataset folds, categorical/multilabel balancing, optional inner
+  plans and exact out-of-fold evidence; masked multilabel metrics, weighted BCE/MSE and a generic
+  training-only Just Train Twice routine with selectable fresh restart or best-checkpoint continuation.
+- Cluster medoids for vectors or precomputed distances, and neighborhood agreement with tie-aware
+  support across representations.
+
+- Work and Study YAML can consume selected registered artifacts from finalized Executions using
+  `result.artifacts`. Same-cluster submissions pin and reuse evidence without copying files;
+  previews show placement and Run provenance, and consumers can open verified files by exact Run.
+- Model product selection accepts a verified imported Execution without treating arbitrary
+  directories, symlinks or unregistered files as evidence.
+
+- Batch history deletion in the Console's Work and Studies lists: filter, review exact Job scopes
+  and estimated bytes, then confirm the eligible selections. Per-item blockers do not stop the batch.
+  Work, Studies and Datasets expose a shared toolbar, mouse/keyboard range marking and a filtered
+  Delete all preview. Dataset deletion affects only exact copies on an explicitly selected location.
+
+- Named Conda tool runtimes with independent platform/package solves, managed bootstrap and
+  submission, verified prefix reuse and `self.tools.runtime(...).resource(...)`. They can run
+  binary-only tools without installing Python, LambdaForge or the consumer into the tool prefix.
+
+- Password-SSH capture drains both channel files to real EOF, not transient ready/exit flags;
+  bounded concurrent byte capture preserves large/Unicode output and reports partial transport
+  failures without replay. Conda inventory sends validated identity fields only, distinguishing
+  malformed installed metadata, protocol failure and real mismatch without invalidating prefixes.
+
+- Reviewed native Study recovery concurrency overrides for `execution.max_parallel` and
+  `runs_per_gpu`, including historical fingerprints, fixed/adaptive state and inherited limits.
+  Separate operational approval, exact previews, dispatcher/telemetry settings and audit history
+  preserve original Execution/Run evidence and spent budgets; science/budget changes stay rejected.
+
+- Interrupted managed verification retains redacted phase/command/status/stdout/stderr and
+  distinguishes unknown SSH completion from package failures. Dead password-SSH sessions reconnect
+  only for new operations, never replaying uncertain commands. CPU submission does not run GPU
+  verification merely for CUDA wheels. Native build repair can retire proven-dead publication
+  reservations; `lf clean --environment ID` previews exact reference-aware cleanup/rebuild without
+  sealing incomplete installations, editing dependencies or dropping recovery evidence.
+
+- Queue registration tolerates empty/truncated predecessor status when exact native request
+  ownership is available, retaining an unknown blocking predecessor instead of failing JSON parsing
+  or treating it as complete. Bounded regular-file metadata reads and path-specific diagnostics
+  preserve placement, FIFO and release guarantees; unverifiable ownership still fails closed.
+
+- Explicit single-Work recovery allocation guards: author-declared positive integer ceilings,
+  increase-only review and separate CLI/Console approval. Original Execution/Run identities and
+  checkpoints remain intact; effective arguments, code/resources and approvals are audited.
+  Scientific inputs, datasets, policies and publication checks remain mandatory; current worker
+  capability is verified before handoff, without an application-specific recovery workaround.
+
 - Process-scoped native library selection before interpreter startup, shared by managed Conda
   preparation/reuse, layered execution, supervisors and children. Torch/SciPy interoperability
   checks both import orders and actual C++/GCC library origins; bootstrap/Job/Run provenance
@@ -178,6 +235,26 @@ metadata rather than invented release numbers.
   Existing self-contained HTML stays supported; missing/corrupt assets show presentation errors.
 
 ### Fixed
+
+- Remote terminal Work deletion verifies the collector's Python before preview or apply and can
+  use a compatible interpreter already provisioned for the cluster. If none can run the native
+  collector, deletion reports structured recovery instructions and preserves the affected history.
+
+- Direct-cluster observation no longer turns the entire Work and Study inventory
+  unknown when a process environment is unreadable. Ownership that cannot be
+  verified still blocks recovery and cleanup for affected Jobs.
+
+- Work-published datasets no longer need controller-side reconciliation before validation or
+  same-cluster submission. CLI and Console check the target's registered copy, preserving exact
+  content identities through worker startup without copying assets or adopting conflicting versions.
+
+- Exact product placement ships hash-verified native product APIs in a temporary isolated
+  source capsule. A healthy target Python no longer needs LambdaForge installed, and stale
+  scientific environments remain untouched. Python provisioning follows the cluster policy;
+  no pip/scientific environment installation or GPU reservation occurs in this reader.
+  Historical result placement still requires its native result APIs. Failed operations are
+  never retried with another interpreter.
+
 
 - Isolated-tool bootstrap/Work preflight no longer imports pip into the scientific interpreter,
   preventing its distutils/setuptools import-order conflict when CUDA Triton loads. Metadata-only
@@ -2136,3 +2213,11 @@ using the existing execution, result, publication and portable evidence infrastr
 - Metric semantics accept explicit dataset partition names as well as the standard
   train/validation/test roles. Metric calculation definitions and evaluation scopes
   remain distinct in visual consumers.
+
+- Dataset manifest and member browsing no longer depends on a healthy managed
+  training environment on the target. Bounded stdlib transport preserves native
+  controller validation and index pagination, without GPU wrappers or remote installs.
+
+- Dataset member metadata queries support typed AND predicates on partitions,
+  targets and metadata before pagination, plus bounded global scalar facets;
+  available through SDK/CLI and the read-only stdlib target metadata reader.

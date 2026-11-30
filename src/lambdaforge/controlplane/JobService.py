@@ -49,6 +49,7 @@ class JobService:
         self.store = store or JobStore(project=self.catalog.project)
         self.factory = factory or ControlPlaneFactory()
         self._study_projection_cache: dict[str, tuple[str, dict[str, Any]]] = {}
+        self._gpu_reservation_preview: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 
     @staticmethod
     def _reader_python(record: JobRecord, profile: ClusterProfile) -> str:
@@ -686,6 +687,8 @@ class JobService:
         record = self.get(job_id, include_study=False)
         _profile, transport, _scheduler = self._provider(record)
         value = self._load_study_summary(record, transport)
+        if value is not None and record.state is JobState.RUNNING:
+            value = self._with_legacy_gpu_reservations(record, value)
         return (
             {
                 **value,
@@ -696,6 +699,47 @@ class JobService:
             if value is not None
             else None
         )
+
+    def _with_legacy_gpu_reservations(
+        self, record: JobRecord, value: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Read older waiting runtimes' ledgers without modifying the provider or guessing a GPU."""
+        admission = value.get("admission") or {}
+        current = admission.get("current") or {}
+        waits = current.get("launch_waits") or ()
+        if not any(
+            isinstance(row, Mapping) and "peer-startup" in str(row.get("reason"))
+            for row in waits
+        ) or any(isinstance(row, Mapping) and row.get("reservations") for row in waits):
+            return value
+        import time
+
+        now = time.monotonic()
+        cached = self._gpu_reservation_preview.get(record.cluster)
+        if cached is None or now - cached[0] >= 30:
+            from lambdaforge.controlplane.StorageService import StorageService
+
+            try:
+                service = StorageService(self.catalog, factory=self.factory, jobs=self)
+                report = service.reconcile_gpu(record.cluster)
+                rows = report["reservations"]
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+                rows = []  # Optional operational evidence must not hide Study data.
+            self._gpu_reservation_preview[record.cluster] = (now, rows)
+        else:
+            rows = cached[1]
+        return {
+            **value,
+            "admission": {
+                **admission,
+                "current": {
+                    **current,
+                    "provider_reservations": [
+                        row for row in rows if row["job"] != record.job_id
+                    ][:12],
+                },
+            },
+        }
 
     def study_workspace(self, job_id: str, *, latest_job_id: str) -> dict[str, Any] | None:
         """Keep prior owned telemetry while observing the latest recovery Job's lifecycle."""
@@ -953,12 +997,35 @@ operational = request.pop("operational")
 if path.exists():
     result = read_mapping(path, aggregate=True)
     root = Path(result["execution_dir"])
+elif request.get("view") == "dependency" and status not in (
+    "succeeded", "failed", "cancelled", "timeout"
+):
+    # A live Job without a committed aggregate is not evidence. Don't walk its Attempts.
+    print(json.dumps(page({"available": False}, request["offset"]), separators=(",", ":")))
+    sys.exit(0)
 else:
     roots = [Path(p) if Path(p).name == 'runs' else Path(p) / '.lambdaforge/runs'
              for p in allowed]
     root, result = live_result(roots, job_id, status=status)
 if root.resolve() != root or not any(root.is_relative_to(Path(p)) for p in allowed):
     raise ValueError("Work Execution is outside the recorded provider ownership.")
+if request.get("view") == "dependency":
+    origin = read_mapping(owned(root, "execution.json"))
+    owner_ids = request.pop("dependency_owners", [job_id])
+    if origin.get("ownership", {}).get("execution_dir") != "owned" or (
+        origin.get("job_id") not in owner_ids
+        and (origin.get("job_id") is not None or not root.is_relative_to(owner / "work"))
+    ):
+        raise ValueError("Historical Execution doesn't belong to the registered producer Job.")
+    persisted = read_mapping(owned(root, "result.json"), aggregate=True)
+    if result.get("execution_id") != persisted.get("execution_id"):
+        raise ValueError("Job and Execution result identities differ.")
+    if persisted.get("status") not in (
+        "succeeded", "failed", "cancelled", "interrupted", "completed_with_failures", "pruned"
+    ):
+        print(json.dumps(page({"available": False}, request["offset"]), separators=(",", ":")))
+        sys.exit(0)
+    result = persisted
 offset = request.pop("offset")
 preview_name = request.pop("artifact_preview", None)
 value = projection(root, result, **request)
@@ -979,6 +1046,12 @@ print(json.dumps(page(value, offset), separators=(",", ":")))
             while True:
                 request = {
                     **options,
+                    **(
+                        {"dependency_owners": [
+                            job_id, *record.metadata.get("recovery_dependencies", ())
+                        ]}
+                        if options.get("view") == "dependency" else {}
+                    ),
                     "allowed": allowed,
                     "offset": offset,
                     "job_id": job_id,
@@ -1422,7 +1495,10 @@ exec "$fallback" "$@"
                 if owner.cluster != record.cluster:
                     raise RuntimeError("Recovery evidence belongs to another cluster.") from error
                 owner_root = PurePosixPath(owner.work_dir)
-                if self.catalog.get(owner.cluster).transport == "local":
+                if (
+                    owner.cluster == "local"
+                    and self.catalog.get(owner.cluster).transport == "local"
+                ):
                     from lambdaforge.work.runner import WorkRunner
 
                     source = Path(
@@ -1805,6 +1881,10 @@ exec "$fallback" "$@"
         record = self.get(job_id, refresh=False)
         if self.series_dependents(job_id):
             raise ValueError("Job state is retained by a Study series.")
+        if set(self.result_dependents(job_id)) - set(deleting_jobs):
+            raise ValueError(
+                "Job evidence is retained by a planned, active or recoverable consumer."
+            )
         if set(self.recovery_dependents(job_id)) - set(deleting_jobs):
             raise ValueError(
                 "Job state is retained by a recovered Study; delete its latest history first."
@@ -2316,7 +2396,7 @@ exec "$fallback" "$@"
         owner = self.get(owner_id, refresh=False)
         _profile, transport, _scheduler = self._provider(previous)
         owned_root = owner.work_dir
-        if _profile.transport == "local":
+        if owner.cluster == "local" and _profile.transport == "local":
             from lambdaforge.work.runner import WorkRunner
 
             source = Path(str(owner.metadata.get("source_config_path") or owner.config_path))
@@ -2356,6 +2436,8 @@ if paths:
   raise SystemExit("Recovery state is outside the recorded owner Job workspace")
  manifest=read(p/"execution.json")
  manifest["recovery_file_bindings"]=original_file_bindings(p)
+ if single_execution(manifest) or len(manifest.get("study_designs",[]))==1:
+  manifest["recovery_parameters"]=read(p/"configuration.json").get("with",{})
  designs=manifest.get("study_designs",[])
  fixed=len(designs)==1 and designs[0].get("type") in {"sweep","repeated"}
  if single_execution(manifest) or sequential_execution(manifest) or fixed:
@@ -2367,8 +2449,10 @@ if paths:
   out=(sequential_recovery_preview(p,controller_lock=CrossProcessFileLock)
        if sequential_execution(manifest) else
        fixed_recovery_preview(p,seed_stream=stream,controller_lock=CrossProcessFileLock))
-  keys=("execution_id","scientific_fingerprint","code_identity",
-        "study_designs","expected_products","source","name","planned_runs","resolved_configuration","resources","recovery_file_bindings")
+  manifest["operational_guard_floor"]=out.get("operational_guard_floor",{})
+  manifest["operational_execution"]=out.get("operational_execution",{})
+  keys=("execution_id","scientific_fingerprint","code_identity","operational_guard_floor",
+        "study_designs","expected_products","source","name","planned_runs","resolved_configuration","resources","recovery_file_bindings","recovery_parameters","operational_execution")
   out["origin_manifest"]={k:manifest[k] for k in keys if k in manifest}
   out["previous_code_identity"]=read(p/"current-code.json").get("code_identity",manifest.get("code_identity"))
   json.dump(out,sys.stdout); sys.exit(0)
@@ -2381,6 +2465,7 @@ if paths:
  if not (p/"hpo-control"/"state.json").is_file():
   raise SystemExit("Persisted adaptive Study recovery state is missing; refusing a silent restart")
  state=read(p/"hpo-control"/"state.json")
+ manifest["operational_execution"]=recovery_concurrency_history(p,manifest)
  if manifest.get("execution_id")!=p.name or state.get("execution_id")!=p.name:
   raise SystemExit("Recovery execution identity mismatch")
  out={"resumable":True,"execution_dir":str(p),"execution_id":p.name,
@@ -2396,7 +2481,8 @@ if paths:
  out["checkpoints"]=[{"run_id":key,"checkpoint":checkpoint_recovery_preview(p,key)}
                      for key in latest]
  out["previous_code_identity"]=read(p/"current-code.json").get("code_identity",manifest.get("code_identity"))
- keys=("execution_id","scientific_fingerprint","code_identity",
+ keys=("execution_id","scientific_fingerprint","code_identity","name","planned_runs",
+       "resolved_configuration","resources","operational_execution","recovery_parameters",
        "study_designs","expected_products","source","recovery_file_bindings")
  out["origin_manifest"]={k:manifest[k] for k in keys if k in manifest}
 json.dump(out,sys.stdout)
@@ -2455,7 +2541,12 @@ json.dump(out,sys.stdout)
             "selected_exists": exists,
             "scientific_compatibility": "verified-by-worker",
         }
-        if config is not None:
+        if config is not None or (
+            exists
+            and plan.get("resumable")
+            and source_config is not None
+            and plan.get("origin_manifest", {}).get("resolved_configuration")
+        ):
             from lambdaforge.work.config import WorkConfig
             from lambdaforge.work.recovery import (
                 restore_seed_context,
@@ -2475,18 +2566,37 @@ json.dump(out,sys.stdout)
                 raise ValueError(
                     "Original configuration snapshot is missing; recovery cannot be verified."
                 )
-            restored = restore_seed_context(WorkConfig.from_yaml(selected), origin)
-            scientific = validate_recovery_configuration(restored, origin)
-            plan["configuration"]["bounded_input_identity"] = {
-                "contract": "bounded-role-v1",
-                "roles": restored.recovery_file_bindings,
-                "verification": "exact raw bytes; original historical identity reconstructed",
-            }
-            plan["configuration"].update(
-                scientific_compatibility="verified",
-                scientific_identity=scientific,
-                sha256=hashlib.sha256(selected.read_bytes()).hexdigest(),
+            from lambdaforge.controlplane.ResultDependencyPlanner import ResultDependencyPlanner
+
+            planner = ResultDependencyPlanner(
+                self, previous.cluster, frozen=previous.metadata.get("result_dependency_pins")
             )
+            try:
+                with planner.activate():
+                    restored = restore_seed_context(WorkConfig.from_yaml(selected), origin)
+                    scientific = validate_recovery_configuration(restored, origin)
+            except ValueError as error:
+                if config is not None:
+                    raise
+                # Metadata inspection remains useful if the authored recipe drifted.
+                # This is not an executable plan; apply below refuses it explicitly.
+                plan["configuration"].update(
+                    scientific_compatibility="incompatible", compatibility_error=str(error)
+                )
+            else:
+                if planner.report:
+                    plan["result_inputs"] = planner.report
+                plan["operational_recovery"] = dict(restored.operational_recovery)
+                plan["configuration"]["bounded_input_identity"] = {
+                    "contract": "bounded-role-v1",
+                    "roles": restored.recovery_file_bindings,
+                    "verification": "exact raw bytes; original historical identity reconstructed",
+                }
+                plan["configuration"].update(
+                    scientific_compatibility="verified",
+                    scientific_identity=scientific,
+                    sha256=hashlib.sha256(selected.read_bytes()).hexdigest(),
+                )
         if plan.get("strategy") == "single":
             from lambdaforge.work.config import WorkConfig
             from lambdaforge.work.recovery import (
@@ -2498,8 +2608,17 @@ json.dump(out,sys.stdout)
             if not isinstance(origin, Mapping):
                 raise ValueError("Original single Work configuration is missing.")
             if exists and source_config:
-                selected_config = restore_seed_context(WorkConfig.from_yaml(source_config), origin)
-                scientific = validate_recovery_configuration(selected_config, origin)
+                from lambdaforge.controlplane.ResultDependencyPlanner import ResultDependencyPlanner
+
+                planner = ResultDependencyPlanner(
+                    self, previous.cluster, frozen=previous.metadata.get("result_dependency_pins")
+                )
+                with planner.activate():
+                    selected_config = restore_seed_context(
+                        WorkConfig.from_yaml(source_config), origin
+                    )
+                    scientific = validate_recovery_configuration(selected_config, origin)
+                plan["operational_recovery"] = dict(selected_config.operational_recovery)
                 plan["configuration"]["bounded_input_identity"] = {
                     "contract": "bounded-role-v1",
                     "roles": selected_config.recovery_file_bindings,
@@ -2646,6 +2765,27 @@ json.dump(out,sys.stdout)
             else ()
         )
 
+    def result_dependents(self, job_id: str) -> tuple[str, ...]:
+        """Live and recoverable consumers hold the producing Job's evidence."""
+        return self._consumers_of_result("job_id", job_id)
+
+    def result_path_dependents(self, directory: Path) -> tuple[str, ...]:
+        return self._consumers_of_result("directory", str(directory), local=True)
+
+    def _consumers_of_result(
+        self, key: str, target: str, *, local: bool = False
+    ) -> tuple[str, ...]:
+        return tuple(
+            row.job_id
+            for row in self.store.records()
+            if row.job_id != target
+            and row.state.value not in {"succeeded", "planned"}
+            and any(
+                pin.get(key) == target and (not local or pin.get("cluster") == "local")
+                for pin in row.metadata.get("result_dependency_pins", {}).values()
+            )
+        )
+
     def recovery_history(self, job_id: str, *, offset: int = 0, limit: int = 100) -> dict[str, Any]:
         """Read native audit evidence even when the execution provider is unreachable."""
         from lambdaforge.controlplane.RecoveryAudit import recovery_history
@@ -2717,6 +2857,7 @@ json.dump(out,sys.stdout)
         *,
         dry_run: bool = False,
         accept_code_change: bool = False,
+        accept_operational_changes: bool = False,
         config: str | Path | None = None,
         config_sha256: str | None = None,
     ) -> JobHandle:
@@ -2761,6 +2902,7 @@ json.dump(out,sys.stdout)
                     else None,
                     "config_sha256": config_sha256,
                     "accept_code_change": accept_code_change,
+                    "accept_operational_changes": accept_operational_changes,
                 },
             )
         try:
@@ -2768,6 +2910,7 @@ json.dump(out,sys.stdout)
                 job_id,
                 dry_run=dry_run,
                 accept_code_change=accept_code_change,
+                accept_operational_changes=accept_operational_changes,
                 config=config,
                 config_sha256=config_sha256,
                 request_id=request_id,
@@ -2783,6 +2926,7 @@ json.dump(out,sys.stdout)
         *,
         dry_run: bool = False,
         accept_code_change: bool = False,
+        accept_operational_changes: bool = False,
         config: str | Path | None = None,
         config_sha256: str | None = None,
         request_id: str | None = None,
@@ -2829,7 +2973,7 @@ json.dump(out,sys.stdout)
                     continue
                 if argument in {"--resume-execution", "--resume-study-path"}:
                     skip = True
-                elif argument != "--accept-code-change":
+                elif argument not in {"--accept-code-change", "--accept-operational-changes"}:
                     cleaned.append(argument)
             preview = (
                 (
@@ -2842,6 +2986,25 @@ json.dump(out,sys.stdout)
             )
             if preview.get("effective_resources"):
                 request = ResourceRequest.from_mapping(preview["effective_resources"])
+            if (
+                not dry_run
+                and preview.get("configuration", {}).get("scientific_compatibility")
+                == "incompatible"
+            ):
+                raise ValueError(
+                    "Recovery configuration is incompatible: "
+                    + preview["configuration"]["compatibility_error"]
+                    + ". Select the exact compatible YAML with --config; no Job submitted."
+                )
+            if (
+                preview.get("operational_recovery")
+                and not accept_operational_changes
+                and not dry_run
+            ):
+                raise ValueError(
+                    "Operational recovery changes require --accept-operational-changes. Review "
+                    "the exact original/effective values. No recovery Job was submitted."
+                )
             if (
                 config_sha256 is not None
                 and preview.get("configuration", {}).get("sha256") != config_sha256
@@ -2864,6 +3027,10 @@ json.dump(out,sys.stdout)
             # A preparation failure may precede any Execution. Retrying its exact delta
             # still belongs to the reviewed extension, not an unrelated fresh Study.
             recovery_metadata: dict[str, Any] = {
+                **(
+                    {"result_dependency_pins": previous.metadata["result_dependency_pins"]}
+                    if previous.metadata.get("result_dependency_pins") else {}
+                ),
                 **(
                     {"study_extension": dict(previous.metadata["study_extension"])}
                     if previous.metadata.get("study_extension")
@@ -2890,6 +3057,8 @@ json.dump(out,sys.stdout)
                     )
                 if accept_code_change:
                     cleaned.append("--accept-code-change")
+                if preview.get("operational_recovery") and accept_operational_changes:
+                    cleaned.append("--accept-operational-changes")
                 recovery_identity = str(
                     previous.metadata.get("recovery_work_identity")
                     or previous.metadata.get("scientific_identity")
@@ -2916,6 +3085,7 @@ json.dump(out,sys.stdout)
                         else {}
                     ),
                     "recovery_configuration": preview.get("configuration"),
+                    "operational_recovery": preview.get("operational_recovery", {}),
                     "recovery_execution_dir": preview["execution_dir"],
                     "recovery_owner_job": preview["owner_job_id"],
                     "recovery_work_identity": recovery_identity,
@@ -2955,6 +3125,7 @@ json.dump(out,sys.stdout)
                     dry_run=True,
                     run_arguments=run_arguments,
                     group_id=previous.group_id,
+                    result_dependency_pins=previous.metadata.get("result_dependency_pins"),
                 )
                 return replace(handle, recovery_plan=preview or None)
             from lambdaforge.controlplane.SubmissionService import SubmissionService
@@ -2986,6 +3157,10 @@ json.dump(out,sys.stdout)
                         "execution_dir": preview["execution_dir"],
                         "requested_at_utc": datetime.now(timezone.utc).isoformat(),
                         "accept_code_change": accept_code_change,
+                        "accept_operational_changes": accept_operational_changes,
+                        "operational_recovery": preview.get("operational_recovery", {}),
+                        "effective_resources": request.to_dict(),
+                        "current_code_identity": preview.get("current_code_identity"),
                         "plan": {
                             key: preview.get(key)
                             for key in (

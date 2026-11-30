@@ -105,6 +105,32 @@ def test_explicit_selection_and_target_deletion_preserve_other_bytes(conflict):
     assert json.loads(remote_history[0].read_text())["previous"] == unwanted.to_dict()
 
 
+def test_batch_deletes_only_reviewed_exact_copy_and_preserves_conflicts(conflict):
+    service, records, registries, tmp = conflict
+    selected = records["gpu12"]
+    copy = {"dataset": selected.key, "id": selected.dataset_id, "root": selected.placements[0].root}
+    snapshot_before = snapshot(tmp)
+    preview = service.delete_many(
+        {"good": copy, "different": {**copy, "id": records["gpu16"].dataset_id}}, cluster="gpu12"
+    )
+    ready, blocked = preview["items"]
+    assert ready["placements"][0]["safe"] and "error" in blocked
+    assert snapshot(tmp) == snapshot_before
+    scope = {"good": ready["deletion_scope"]}
+    changed = service.delete_many(
+        {"good": {**copy, "root": str(tmp / "another")}}, cluster="gpu12", reviewed=scope
+    )
+    assert "scope changed" in changed["items"][0]["error"]
+    assert snapshot(tmp) == snapshot_before
+    result = service.delete_many({"good": copy}, cluster="gpu12", reviewed=scope)
+    assert result["items"][0]["placements"][0]["applied"]
+    assert not Path(copy["root"]).exists()
+    assert registries["gpu12"].records() == ()
+    assert registries["local"].records() == (records["local"],)
+    assert registries["gpu16"].records() == (records["gpu16"],)
+    assert Path(records["gpu16"].placements[0].root).exists()
+
+
 def test_registration_only_retirement_keeps_files_and_drops_empty_record(conflict):
     service, records, registries, _ = conflict
     record = records["gpu12"]

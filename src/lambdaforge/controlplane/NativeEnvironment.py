@@ -20,6 +20,7 @@ from packaging.version import Version
 from lambdaforge.controlplane.ClusterProfile import ClusterProfile
 from lambdaforge.controlplane.python_runtime import PythonRuntime
 from lambdaforge.controlplane.PythonRuntimeResolver import PythonRuntimeResolver
+from lambdaforge.controlplane.TlsTrust import TlsTrust
 from lambdaforge.controlplane.Transport import Transport
 from lambdaforge.ImmutableJson import FrozenJsonMapping
 from lambdaforge.work.models import atomic_json
@@ -37,14 +38,20 @@ class NativeEnvironmentError(RuntimeError):
     """Report a project-native environment preparation or verification failure."""
 
 
-def _safe_exact_package(value: str) -> bool:
+def _safe_exact_package(value: str, *, offline: bool = False) -> bool:
     """Accept one channel-qualified exact MatchSpec without shell-like syntax."""
     channel, separator, package = value.rpartition("::")
     if not separator or not channel:
         return False
     parsed = urllib.parse.urlsplit(channel)
     if parsed.scheme:
-        if parsed.scheme != "https" or not parsed.netloc:
+        local = (
+            offline
+            and parsed.scheme == "file"
+            and not parsed.netloc
+            and parsed.path.startswith("/")
+        )
+        if not local and (parsed.scheme != "https" or not parsed.netloc):
             return False
         if parsed.username or parsed.password or parsed.query or parsed.fragment:
             return False
@@ -94,6 +101,13 @@ class NativeEnvironmentSpecification:
         raw = lambdaforge.get("environment") if isinstance(lambdaforge, Mapping) else None
         if raw is None:
             return None
+        return cls.from_mapping(root, raw)
+
+    @classmethod
+    def from_mapping(
+        cls, root: Path, raw: Mapping[str, Any], *, isolated: bool = False
+    ) -> NativeEnvironmentSpecification:
+        """Parse a native declaration, optionally independent of the Work interpreter."""
         if not isinstance(raw, Mapping):
             raise TypeError("tool.lambdaforge.environment must be a TOML table.")
         allowed = {
@@ -142,7 +156,9 @@ class NativeEnvironmentSpecification:
                 raise ValueError(
                     "An explicit native lockfile requires package_cache for offline provisioning."
                 )
-            platform, entries, dependencies, requirement = cls._parse_lock(source)
+            platform, entries, dependencies, requirement = cls._parse_lock(
+                source, isolated=isolated
+            )
             cls._validate_lock_cache(entries, package_cache)
             cache_id = cls._fingerprint_directory(package_cache)
             return cls(
@@ -160,7 +176,7 @@ class NativeEnvironmentSpecification:
                 package_cache,
                 cache_id,
             )
-        channels, dependencies, requirement = cls._parse_environment(source)
+        channels, dependencies, requirement = cls._parse_environment(source, isolated=isolated)
         if package_cache is not None:
             raise ValueError(
                 "Offline native provisioning requires an explicit lockfile; package_cache cannot "
@@ -213,7 +229,7 @@ class NativeEnvironmentSpecification:
 
     @classmethod
     def _parse_environment(
-        cls, source: Path
+        cls, source: Path, *, isolated: bool = False
     ) -> tuple[tuple[str, ...], tuple[str, ...], str | None]:
         value = yaml.safe_load(source.read_text(encoding="utf-8"))
         if not isinstance(value, Mapping):
@@ -246,12 +262,21 @@ class NativeEnvironmentSpecification:
             if name_match is None:
                 raise ValueError(f"Invalid native package specification: {dependency!r}.")
             name = name_match.group(1).lower()
-            if name in _TORCH_PACKAGES:
+            if (
+                isolated
+                and re.fullmatch(
+                    r"[A-Za-z0-9_][A-Za-z0-9_.-]*(?:(?:[=<>!~])[A-Za-z0-9_.*+,=<>!~-]+)?",
+                    dependency,
+                )
+                is None
+            ):
+                raise ValueError("Isolated Conda tools accept package MatchSpecs only.")
+            if not isolated and name in _TORCH_PACKAGES:
                 raise ValueError(
                     f"Native package {name!r} conflicts with LambdaForge's PyTorch/CUDA plan. "
                     "Declare Torch through the cluster profile instead."
                 )
-            if name == "python":
+            if name == "python" and not isolated:
                 python_requirement = cls._python_requirement(dependency)
             dependencies.append(dependency)
         return channels, tuple(dependencies), python_requirement
@@ -302,7 +327,9 @@ class NativeEnvironmentSpecification:
         return selected
 
     @classmethod
-    def _parse_lock(cls, source: Path) -> tuple[str, tuple[str, ...], tuple[str, ...], str | None]:
+    def _parse_lock(
+        cls, source: Path, *, isolated: bool = False
+    ) -> tuple[str, tuple[str, ...], tuple[str, ...], str | None]:
         platform: str | None = None
         explicit = False
         entries: list[str] = []
@@ -348,13 +375,13 @@ class NativeEnvironmentSpecification:
                 raise ValueError(f"Could not identify locked Conda package {filename!r}.")
             name, version, build = match.groups()
             normalized = name.lower()
-            if normalized in _TORCH_PACKAGES:
+            if not isolated and normalized in _TORCH_PACKAGES:
                 raise ValueError(
                     f"Locked native package {name!r} conflicts with LambdaForge's "
                     "PyTorch/CUDA plan."
                 )
             dependencies.append(f"{name}={version}={build}")
-            if normalized == "python":
+            if normalized == "python" and not isolated:
                 minor = ".".join(version.split(".")[:2])
                 python_requirement = f"=={minor}.*"
         return platform, tuple(entries), tuple(dependencies), python_requirement
@@ -443,7 +470,9 @@ class NativeEnvironmentPlan:
             for value in self.exact_packages
         ):
             raise ValueError("Native exact_packages contains an invalid package specification.")
-        if any(not _safe_exact_package(value) for value in self.exact_packages):
+        if any(
+            not _safe_exact_package(value, offline=self.offline) for value in self.exact_packages
+        ):
             raise ValueError("Native exact_packages contains an unsafe package specification.")
         if self.offline and not self.package_cache_id:
             raise ValueError("Offline native plans require a package_cache_id.")
@@ -519,24 +548,40 @@ class NativeEnvironmentPlanner:
         specification: NativeEnvironmentSpecification,
         profile: ClusterProfile,
         transport: Transport,
-        runtime: PythonRuntime,
+        runtime: PythonRuntime | None,
+        *,
+        platform: str | None = None,
+        trust: TlsTrust | None = None,
     ) -> NativeEnvironmentPlan:
         """Return an exact package plan, solving only when no valid local receipt exists."""
-        platform = PythonRuntimeResolver.platform_tag(runtime.system, runtime.architecture)
+        if runtime is not None:
+            platform = PythonRuntimeResolver.platform_tag(runtime.system, runtime.architecture)
+            trust = runtime.tls_trust
+        if platform is None:
+            raise ValueError("The isolated Conda solve requires a target platform.")
         if specification.lock_platform and specification.lock_platform != platform:
             raise ValueError(
                 f"Native lockfile targets {specification.lock_platform}, not remote {platform}."
             )
-        if specification.python_requirement and not SpecifierSet(
-            specification.python_requirement
-        ).contains(Version(runtime.version), prereleases=False):
+        if (
+            runtime is not None
+            and specification.python_requirement
+            and not SpecifierSet(specification.python_requirement).contains(
+                Version(runtime.version), prereleases=False
+            )
+        ):
             raise ValueError(
                 f"Native environment requires Python {specification.python_requirement}, but "
                 f"the resolved runtime is {runtime.version}."
             )
         manager = self.runtime_resolver.ensure_micromamba(profile, transport, platform)
         manager_version = manager[2]
-        key = self._plan_key(specification, platform, manager_version, runtime.version)
+        key = self._plan_key(
+            specification,
+            platform,
+            manager_version,
+            runtime.version if runtime else "isolated-tool",
+        )
         receipt = self.root / f"native-plan-{key}.json"
         if receipt.is_file() and not receipt.is_symlink():
             try:
@@ -547,8 +592,12 @@ class NativeEnvironmentPlanner:
                     return cached
             except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
                 pass
-        remote_source, remote_packages = self._stage_inputs(
-            specification, profile, transport, runtime.executable
+        remote_source, remote_packages = (
+            self._stage_inputs(
+                specification, profile, transport, runtime.executable if runtime else profile.python
+            )
+            if runtime or specification.kind == "explicit-lock"
+            else (PurePosixPath(specification.source.name), None)
         )
         command = self._solve_command(
             specification,
@@ -559,6 +608,7 @@ class NativeEnvironmentPlanner:
             remote_packages,
             key,
             runtime,
+            trust=trust,
         )
         resolved = transport.run(command, timeout=300.0)
         if resolved.returncode:
@@ -595,15 +645,20 @@ class NativeEnvironmentPlanner:
     def cached_plan(
         self,
         specification: NativeEnvironmentSpecification,
-        runtime: PythonRuntime,
+        runtime: PythonRuntime | None,
+        *,
+        platform: str | None = None,
     ) -> NativeEnvironmentPlan | None:
         """Read a previous exact solve without network, transport or filesystem mutation."""
-        platform = PythonRuntimeResolver.platform_tag(runtime.system, runtime.architecture)
+        if runtime is not None:
+            platform = PythonRuntimeResolver.platform_tag(runtime.system, runtime.architecture)
+        if platform is None:
+            raise ValueError("The isolated Conda preview requires a target platform.")
         key = self._plan_key(
             specification,
             platform,
             self.runtime_resolver.artifacts.VERSION,
-            runtime.version,
+            runtime.version if runtime else "isolated-tool",
         )
         receipt = self.root / f"native-plan-{key}.json"
         if not receipt.is_file() or receipt.is_symlink():
@@ -669,10 +724,13 @@ class NativeEnvironmentPlanner:
         remote_source: PurePosixPath,
         remote_packages: PurePosixPath | None,
         key: str,
-        runtime: PythonRuntime,
+        runtime: PythonRuntime | None,
+        *,
+        trust: TlsTrust | None = None,
     ) -> tuple[str, ...]:
         assert profile.storage is not None
         cache_root = PurePosixPath(profile.storage.cache_root)
+        trust = runtime.tls_trust if runtime is not None else trust
         command = [
             *profile.command_prefix,
             "env",
@@ -680,7 +738,7 @@ class NativeEnvironmentPlanner:
             f"CONDA_PKGS_DIRS={remote_packages or cache_root / 'conda-pkgs'}",
             "CONDARC=/dev/null",
             "MAMBARC=/dev/null",
-            *(runtime.tls_trust.assignments() if runtime.tls_trust is not None else ()),
+            *(trust.assignments() if trust is not None else ()),
             manager,
             "create",
             "--dry-run",
@@ -702,10 +760,10 @@ class NativeEnvironmentPlanner:
     @staticmethod
     def _requested_packages(
         specification: NativeEnvironmentSpecification,
-        runtime: PythonRuntime,
+        runtime: PythonRuntime | None,
     ) -> tuple[str, ...]:
         """Add only the baseline packages needed to install and verify exact wheels."""
-        if specification.kind == "explicit-lock":
+        if specification.kind == "explicit-lock" or runtime is None:
             return specification.dependencies
         selected = list(specification.dependencies)
         names = {
@@ -845,7 +903,7 @@ class NativeEnvironmentPlanner:
 
     @staticmethod
     def _validate_inventory(
-        inventory: Sequence[Mapping[str, str]], runtime: PythonRuntime, platform: str
+        inventory: Sequence[Mapping[str, str]], runtime: PythonRuntime | None, platform: str
     ) -> None:
         wrong_platform = sorted(
             {
@@ -857,6 +915,10 @@ class NativeEnvironmentPlanner:
         if wrong_platform:
             raise ValueError(f"Native solve for {platform} returned packages for {wrong_platform}.")
         by_name = {item["name"].lower(): item for item in inventory}
+        if len(by_name) != len(inventory):
+            raise ValueError("Resolved native inventory contains duplicate package names.")
+        if runtime is None:
+            return
         conflict = sorted(_TORCH_PACKAGES.intersection(by_name))
         if conflict:
             raise ValueError(

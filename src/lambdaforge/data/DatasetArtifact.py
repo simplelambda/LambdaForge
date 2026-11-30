@@ -192,7 +192,11 @@ class DatasetArtifact(JsonResult):
 
     @classmethod
     def read_json(cls, path: str | Path) -> DatasetArtifact:
-        value = json.loads(Path(path).read_text(encoding="utf-8"))
+        return cls.from_mapping(json.loads(Path(path).read_text(encoding="utf-8")))
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> DatasetArtifact:
+        """Validate an already-read manifest using the same contract as local files."""
         if not isinstance(value, Mapping):
             raise TypeError("Dataset artifact JSON must contain an object.")
         artifact_version = int(value.get("dataset_artifact_version", 1))

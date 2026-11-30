@@ -107,9 +107,10 @@ detecta después la declaración automáticamente. Dentro del Work,
 `self.tools.require("mmseqs", version_args=["version"])` comprueba la herramienta preparada, pero
 nunca instala durante el cálculo. El manual explica locks offline exactos.
 
-Para **dependencias Python científicas incompatibles**, declara tablas independientes
+Para **dependencias Python incompatibles o paquetes Conda independientes**, declara tablas
 `[tool.lambdaforge.tool_runtimes.NOMBRE]` y usa `self.tools.runtime(NOMBRE)`; el mismo bootstrap
-las prepara sin instalar dentro LF/consumidor. Consulta
+las prepara sin instalar dentro LF/consumidor. Con `manager = "conda"` puedes ejecutar paquetes
+sin Python y localizar datos instalados con `runtime.resource(relativa)`. Consulta
 [herramientas aisladas](docs/MANUAL.es.md#45-herramientas-externas) y la receta SLAE CPU revisada
 [isolated_tools.toml](examples/isolated_tools.toml). El adaptador científico pertenece al consumidor.
 
@@ -1024,6 +1025,18 @@ Para diseños repetidos/fijos, `lf retry STUDY --dry-run --json` lista Runs reut
 reintentadas y pendientes de primer envío. Con nueve seeds correctas y una fallida se reutilizan
 nueve Runs y solo se crea otro Attempt de la fallida. No requieren estado de controlador adaptativo:
 se usan registros propios de diseño y Attempts. Continuar desde una época exige soporte en el Work.
+
+La recuperación de Studies permite revisar cambios de `execution.max_parallel`/`runs_per_gpu`
+con aprobación separada `--accept-operational-changes` (también en **Resume Study…**), conservando
+Execution, Runs exitosos, política científica y presupuesto gastado. Los campos omitidos heredan
+los últimos valores aprobados; valores explícitos/`auto` se revisan de nuevo. Véase el
+[contrato de concurrencia](docs/MANUAL.es.md#cambios-revisados-de-concurrencia-al-recuperar-studies).
+
+En un Work único sin seeds, el autor puede declarar guardas enteras de asignación que solo aumenten
+con `Work.recovery_allocation_guards` y `RecoveryAllocationGuard`. Retry muestra valores exactos;
+aplicar exige `--accept-operational-changes` separado (también en **Recover Work…**). Física,
+entradas/datasets, publicación y validadores siguen protegidos. Véase el
+[contrato de recuperación](docs/MANUAL.es.md#guide-operational-reliability-recovery-and-relocated-yaml).
 
 Si has corregido el código consumidor, usa `lf retry STUDY --accept-code-change` **solo** cuando
 las métricas anteriores y los formatos de checkpoints sigan siendo científicamente válidos. La

@@ -11,6 +11,62 @@ metadata empaquetada.
 
 ### Añadido
 
+- Reconciliación con vista previa de reservas GPU huérfanas. El borrado concilia las reservas
+  verificadas antes de destruir su evidencia; el estado del Study identifica el bloqueo si el
+  coordinador sigue activo sin Runs.
+
+- Rondas JTT reanudables con validación y checkpoints nativos de época en PyTorch, con último
+  estado reanudable y mejores pesos por separado. Diagnósticos por grupos ya asignados y árboles
+  superlevel portables que responden consultas sin reajustar.
+
+- CV agrupada con folds congelados del dataset, balanceo categórico/multietiqueta, planes internos
+  y predicciones fuera de muestra verificadas por ID; métricas multietiqueta con máscara, BCE/MSE
+  ponderadas y Just Train Twice con detección de errores solo en entrenamiento y elección
+  entre reiniciar o continuar desde el mejor checkpoint.
+- Medoides de clusters para vectores o distancias precalculadas, y acuerdo de vecindarios entre
+  representaciones con soporte explícito ante empates.
+
+- Works y Studies pueden consumir artefactos registrados de ejecuciones finalizadas con
+  `result.artifacts`. En el mismo clúster se fija y reutiliza la evidencia sin copia y las vistas
+  previas muestran ubicación y procedencia. La API abre archivos verificados de un Run exacto.
+- La selección de productos de modelos admite ejecuciones importadas verificadas, sin aceptar
+  directorios arbitrarios, enlaces simbólicos ni archivos sin registrar.
+
+- Borrado por lotes desde Work y Studies en la consola: filtrar, revisar Jobs exactos y tamaño, y
+  confirmar las entradas elegibles. Un bloqueo individual no detiene el resto del lote.
+  Work, Studies y Datasets ofrecen una barra común, selección por rango y vista previa de Delete
+  all según el filtro. En Datasets solo se borran copias exactas de la ubicación elegida.
+
+- Herramientas Conda con resolución independiente, bootstrap/envío gestionados, reutilización
+  verificada y acceso a archivos instalados con `self.tools.runtime(...).resource(...)`. Pueden
+  ejecutar binarios sin instalar Python, LambdaForge ni el proyecto en el prefijo aislado.
+
+- Captura SSH por contraseña hasta EOF real de ambas salidas, no flags temporales de buffer/salida;
+  bytes concurrentes y acotados conservan salidas grandes/Unicode y notifican fallos parciales sin
+  repetir comandos. Inventario Conda transmite solo campos de identidad validados y distingue
+  metadata malformada, fallo de protocolo y discrepancia real, sin invalidar prefijos existentes.
+
+- Recuperación nativa de Studies con concurrencia revisada (`execution.max_parallel` y
+  `runs_per_gpu`), huellas históricas, estado fijo/adaptativo y límites heredados. Aprobación
+  operativa separada, preview exacto, dispatcher/telemetría y auditoría conservan Execution/Run,
+  evidencia exitosa y presupuesto gastado; cambios científicos/presupuestarios siguen rechazados.
+
+- Verificación interrumpida conserva fase/comando/estado/stdout/stderr redactados y distingue
+  terminación SSH desconocida de fallos de paquetes. Reconecta sesiones muertas solo para nuevas
+  operaciones, sin repetir comandos inciertos. Works CPU no verifican GPU solo por usar wheels CUDA.
+  Reparación nativa retira reservas de publicación con propietario muerto acreditado y
+  `lf clean --environment ID` limita la limpieza/reconstrucción a prefijos exactos, respetando
+  referencias y sin sellar instalaciones incompletas ni alterar dependencias/evidencia.
+- El registro de cola admite estados anteriores vacíos/truncados si la solicitud nativa acredita
+  propiedad exacta: conserva al predecesor desconocido bloqueando, sin error JSON ni falso término.
+  Lecturas acotadas de archivos regulares y diagnósticos con rutas mantienen destino/FIFO/
+  liberación; la propiedad no verificable sigue rechazándose.
+
+- Guardas explícitas de asignación para recuperar un Work único: techos enteros positivos
+  declarados por el autor, solo incrementos y aprobación separada por CLI/consola. Conserva
+  identidades Execution/Run/checkpoints y audita argumentos efectivos, código, recursos y aprobación.
+  Mantiene entradas/datasets/políticas/publicación y exige soporte del worker antes del envío.
+
 - Selección nativa de bibliotecas por proceso antes de arrancar Python, común a preparación,
   reutilización, capas, supervisor e hijos. Verifica Torch/SciPy en ambos órdenes y bibliotecas
   C++/GCC realmente cargadas; procedencia en bootstrap/Job/Run. Conserva concesiones GPU,
@@ -170,6 +226,25 @@ metadata empaquetada.
   assets ausentes/corruptos producen errores de presentación explícitos.
 
 ### Corregido
+
+- El borrado de Works remotos terminales verifica el Python del colector antes de previsualizar
+  o aplicar y puede usar otro intérprete compatible ya provisionado para el clúster. Si ninguno
+  sirve, devuelve instrucciones de recuperación estructuradas y conserva el historial afectado.
+
+- En clústeres de ejecución directa, un entorno de proceso inaccesible ya no
+  deja todo el inventario de Works y Studies en estado desconocido. Si no se
+  puede verificar la propiedad, la recuperación y limpieza del Job afectado
+  siguen bloqueadas.
+
+- Los datasets publicados por un Work ya no requieren reconciliación local para validarlos o usarlos
+  en el clúster que los publicó. CLI y consola comprueban la copia de destino y conservan su identidad
+  hasta el arranque del worker, sin copiar archivos ni adoptar versiones en conflicto.
+
+- La materialización de productos envía las APIs nativas con checksum en una cápsula temporal
+  aislada. El Python del destino no necesita tener LambdaForge instalado y conserva los entornos
+  científicos anteriores. La provisión de Python respeta la política del clúster; el lector no
+  instala dependencias científicas con pip ni reserva GPU. Los resultados históricos siguen
+  requiriendo sus APIs nativas. Una operación fallida nunca se repite con otro intérprete.
 
 - Bootstrap/preflight de herramientas aisladas ya no importa pip en el intérprete científico,
   evitando el conflicto distutils/setuptools al cargar Triton CUDA. Probe de metadata y validación
@@ -1467,3 +1542,7 @@ Versión inicial de infraestructura POO para entrenamiento PyTorch reproducible 
 - La semántica de métricas admite nombres explícitos de particiones de datasets,
   además de train/validation/test; la definición de cálculo es independiente del
   conjunto donde se evalúa.
+
+- Consultar manifiestos y muestras de datasets ya no depende de que funcione el
+  entorno gestionado de entrenamiento del destino. La lectura acotada con biblioteca
+  estándar conserva validación y paginación nativas, sin wrappers GPU ni instalaciones.

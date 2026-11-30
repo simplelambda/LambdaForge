@@ -7,7 +7,7 @@ import json
 import os
 import shutil
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from importlib.metadata import distribution
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -48,10 +48,16 @@ class ExecutionBundleBuilder:
         *,
         dependency_policy: dict[str, object] | None = None,
         input_bindings: Mapping[str, Any] | None = None,
+        dataset_input_ids: Mapping[str, str] | None = None,
+        result_plan: Sequence[Mapping[str, Any]] = (),
     ) -> ExecutionBundle:
         """Create or reuse a content-addressed bundle without legacy materialization."""
         source = Path(config_path).expanduser().resolve()
-        config = WorkConfig.from_yaml(source, input_bindings=input_bindings)
+        config = WorkConfig.from_yaml(
+            source,
+            input_bindings=input_bindings,
+            dataset_lookup=dataset_input_ids.__getitem__ if dataset_input_ids is not None else None,
+        )
         values = config.to_dict()
         authored = yaml.safe_load(source.read_text(encoding="utf-8"))
         staged: list[tuple[Path, str]] = []
@@ -100,6 +106,8 @@ class ExecutionBundleBuilder:
             ),
             **({"product_inputs": product_inputs} if product_inputs else {}),
             **({"result_inputs": result_inputs} if result_inputs else {}),
+            **({"result_plan": list(result_plan)} if result_plan else {}),
+            **({"dataset_input_ids": dict(dataset_input_ids)} if dataset_input_ids else {}),
         }
         digest = hashlib.sha256(
             json.dumps(identity_payload, sort_keys=True, default=str).encode()
@@ -172,6 +180,9 @@ class ExecutionBundleBuilder:
             shared_inputs=tuple(shared_inputs),
             product_inputs=tuple(product_inputs),
             result_inputs=tuple(result_inputs),
+            result_plan=tuple(result_plan),
+            configuration_preview=config.preflight() if result_plan else {},
+            dataset_input_ids=dataset_input_ids or {},
         )
 
     @staticmethod

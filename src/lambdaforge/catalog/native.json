@@ -3978,7 +3978,7 @@
       "provider": "lambdaforge",
       "version": "0.19.0",
       "description": {
-        "en": "Binary cross-entropy loss with logits.\n\nThis loss expects raw logits, not sigmoid probabilities.\n\nParameters\n----------\noutput_key : str\n    Key used to read logits from model outputs.\ntarget_key : str\n    Key used to read targets from the batch.\nweight : float\n    Multiplicative factor applied to the loss.\nreduction : Reduction | str\n    Scalar reduction mode: ``\"mean\"`` or ``\"sum\"``.\npos_weight : torch.Tensor | Sequence[float] | None\n    Optional positive class weights. Sequences are convenient in YAML.\nname : str\n    Unique log name, useful when configuring multiple BCE terms.",
+        "en": "Binary cross-entropy loss with logits.\n\nThis loss expects raw logits, not sigmoid probabilities.\n\nParameters\n----------\noutput_key : str\n    Key used to read logits from model outputs.\ntarget_key : str\n    Key used to read targets from the batch.\nweight : float\n    Multiplicative factor applied to the loss.\nreduction : Reduction | str\n    Scalar reduction mode: ``\"mean\"`` or ``\"sum\"``.\npos_weight : torch.Tensor | Sequence[float] | None\n    Optional positive class weights. Sequences are convenient in YAML.\nname : str\n    Unique log name, useful when configuring multiple BCE terms.\nmask_key : str | None\n    Optional Boolean observation mask, with the same shape as the labels.\nsample_weight_key : str | None\n    Optional [N] weights; mean reduction divides by observed elements, not batch weight.\nempty : str\n    Error on a batch without supervision by default; \"zero\" explicitly contributes zero.",
         "translation_key": "operations.BinaryCrossEntropyWithLogitsLoss"
       },
       "parameters": [
@@ -4029,6 +4029,30 @@
           "annotation": "str",
           "required": false,
           "default": "binary_cross_entropy_with_logits",
+          "type": "string",
+          "inferable": false
+        },
+        {
+          "name": "mask_key",
+          "annotation": "str | None",
+          "required": false,
+          "default": null,
+          "type": "structured",
+          "inferable": false
+        },
+        {
+          "name": "sample_weight_key",
+          "annotation": "str | None",
+          "required": false,
+          "default": null,
+          "type": "structured",
+          "inferable": false
+        },
+        {
+          "name": "empty",
+          "annotation": "str",
+          "required": false,
+          "default": "error",
           "type": "string",
           "inferable": false
         }
@@ -5336,6 +5360,30 @@
           "annotation": "str",
           "required": false,
           "default": "mean_squared_error",
+          "type": "string",
+          "inferable": false
+        },
+        {
+          "name": "mask_key",
+          "annotation": "str | None",
+          "required": false,
+          "default": null,
+          "type": "structured",
+          "inferable": false
+        },
+        {
+          "name": "sample_weight_key",
+          "annotation": "str | None",
+          "required": false,
+          "default": null,
+          "type": "structured",
+          "inferable": false
+        },
+        {
+          "name": "empty",
+          "annotation": "str",
+          "required": false,
+          "default": "error",
           "type": "string",
           "inferable": false
         }
@@ -30069,10 +30117,19 @@
               "annotation": "Any",
               "shape_status": "see-native-docstring",
               "required": true
+            },
+            {
+              "name": "sample_weight",
+              "kind": "value",
+              "shape": null,
+              "dtype": null,
+              "annotation": "Any",
+              "shape_status": "see-native-docstring",
+              "required": false
             }
           ],
           "output_annotation": "SklearnEstimator",
-          "documentation": "",
+          "documentation": "Fit with native sklearn sample weights; multioutput follows backend semantics.",
           "output_shape_status": "see-native-docstring",
           "effects": [
             "learn-state"

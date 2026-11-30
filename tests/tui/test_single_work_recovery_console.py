@@ -16,7 +16,12 @@ from tests.tui.test_research_console_014 import FakeServices  # noqa: E402
 
 @pytest.mark.parametrize("code_change", [False, True])
 @pytest.mark.parametrize("strategy", ["single", "sequential"])
-def test_single_work_retry_requires_review_has_feedback_and_pins_yaml(code_change, strategy):
+@pytest.mark.parametrize("operational_change", [False, True])
+def test_single_work_retry_requires_review_has_feedback_and_pins_yaml(
+    code_change, strategy, operational_change
+):
+    if strategy != "single" and operational_change:
+        pytest.skip("Allocation guards intentionally exclude sequential recovery")
     calls = []
 
     class Services(FakeServices):
@@ -42,6 +47,18 @@ def test_single_work_retry_requires_review_has_feedback_and_pins_yaml(code_chang
                 },
                 "code_change_detected": code_change,
                 "effective_resources": {"ram_bytes": 96 * 1024**3},
+                "operational_recovery": {
+                    "contract": "single-allocation-guard-v1",
+                    "changes": {
+                        "allocation_limit": {
+                            "original": 4_000_000,
+                            "effective": 8_000_000,
+                            "reason": "Identical allocation only",
+                        }
+                    },
+                }
+                if operational_change
+                else {},
             }
 
         def retry_job(self, job_id, **options):
@@ -76,6 +93,13 @@ def test_single_work_retry_requires_review_has_feedback_and_pins_yaml(code_chang
                 assert not calls
                 dialog.query_one("#retry-compatible-code", Checkbox).value = True
                 await pilot.pause()
+            if operational_change:
+                dialog.on_button_pressed(Button.Pressed(dialog.query_one("#retry-confirm", Button)))
+                assert not calls
+                detail = str(dialog.query_one("#retry-operational-diff").render())
+                assert "4,000,000" in detail and "8,000,000" in detail
+                dialog.query_one("#retry-operational-approval", Checkbox).value = True
+                await pilot.pause()
             dialog.on_button_pressed(Button.Pressed(dialog.query_one("#retry-confirm", Button)))
             await pilot.pause()
             assert calls == [
@@ -85,6 +109,7 @@ def test_single_work_retry_requires_review_has_feedback_and_pins_yaml(code_chang
                         "config": "reviewed.yaml",
                         "config_sha256": "a" * 64,
                         "accept_code_change": code_change,
+                        **({"accept_operational_changes": True} if operational_change else {}),
                     },
                 )
             ]

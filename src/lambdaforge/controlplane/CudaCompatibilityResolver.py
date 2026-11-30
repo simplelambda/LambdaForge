@@ -229,17 +229,17 @@ class CudaCompatibilityResolver:
         *,
         strict_launcher: bool = False,
     ) -> tuple[str | None, tuple[str, ...]]:
-        result = transport.run(
-            profile.gpu_access.wrap(
-                (
-                    "nvidia-smi",
-                    "--query-gpu=driver_version,compute_cap",
-                    "--format=csv,noheader,nounits",
-                )
-            )
+        command = (
+            "nvidia-smi",
+            "--query-gpu=driver_version,compute_cap",
+            "--format=csv,noheader,nounits",
         )
+        cpu_only = profile.pytorch.require_cuda is False
+        result = transport.run(command if cpu_only else profile.gpu_access.wrap(command))
         if result.returncode:
-            visible = transport.run(profile.gpu_access.wrap(("nvidia-smi", "-L")))
+            visible = transport.run(
+                ("nvidia-smi", "-L") if cpu_only else profile.gpu_access.wrap(("nvidia-smi", "-L"))
+            )
             if visible.returncode == 0 and visible.stdout.strip():
                 raise RuntimeError(
                     "NVIDIA GPUs are visible but driver/compute capability could not be queried "

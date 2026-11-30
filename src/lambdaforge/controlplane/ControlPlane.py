@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from lambdaforge.configuration.ConfigurationDescriptor import ConfigurationDescriptor
 from lambdaforge.controlplane.CacheBuildLease import CacheBuildLease
@@ -49,6 +49,9 @@ from lambdaforge.work.managed import (
     LEGACY_FINGERPRINT_ALGORITHM,
 )
 
+if TYPE_CHECKING:
+    from lambdaforge.controlplane.ResultDependencyPlanner import ResultDependencyPlanner
+
 
 class ControlPlane:
     """Coordinate remote execution while reusing the ordinary LambdaForge CLI remotely."""
@@ -87,9 +90,19 @@ class ControlPlane:
         progress: Callable[[str], None] | None = None,
         entrypoint_builder: Callable[[PreparedWork], Sequence[str]] | None = None,
         input_bindings: Mapping[str, Any] | None = None,
+        result_dependency_pins: Mapping[str, Any] | None = None,
     ) -> tuple[JobHandle, ExecutionBundle]:
         """Build/cache a bundle, stage it and submit the normal remote run command."""
-        with ExitStack() as preparation:
+        from lambdaforge.controlplane.ResultDependencyPlanner import ResultDependencyPlanner
+
+        frozen = result_dependency_pins
+        if frozen is None and reserved_job_id is not None:
+            try:
+                frozen = self.jobs.store.get(reserved_job_id).metadata.get("result_dependency_pins")
+            except (FileNotFoundError, KeyError):
+                pass
+        planner = ResultDependencyPlanner(self.jobs, cluster, frozen=frozen)
+        with ExitStack() as preparation, planner.activate():
             return self._submit(
                 config_path,
                 cluster=cluster,
@@ -103,6 +116,7 @@ class ControlPlane:
                 entrypoint_builder=entrypoint_builder,
                 input_bindings=input_bindings,
                 preparation=preparation,
+                result_planner=planner,
             )
 
     def _submit(
@@ -120,6 +134,7 @@ class ControlPlane:
         entrypoint_builder: Callable[[PreparedWork], Sequence[str]] | None,
         input_bindings: Mapping[str, Any] | None,
         preparation: ExitStack,
+        result_planner: ResultDependencyPlanner,
     ) -> tuple[JobHandle, ExecutionBundle]:
         """Native preparation with exact GC references retained until provider hand-off."""
         notify = progress or (lambda _phase: None)
@@ -140,16 +155,48 @@ class ControlPlane:
         profile = self.catalog.get(cluster)
         assert profile.storage is not None
         storage = profile.storage
-        descriptor = (
-            ConfigurationDescriptor.from_path(config_path, input_bindings=input_bindings)
-            if input_bindings
-            else ConfigurationDescriptor.from_path(config_path)
+        dataset_lookup = None
+        if cluster != "local":
+            from lambdaforge.data.DatasetService import DatasetService
+
+            dataset_lookup = DatasetService.work_input_lookup(
+                config_path, cluster=cluster, clusters=self.catalog, factory=self.factory
+            )
+        descriptor = ConfigurationDescriptor.from_path(
+            config_path, input_bindings=input_bindings, dataset_lookup=dataset_lookup
         )
-        request = resources or ConfigurationResourceResolver.resolve(config_path)
+        if result_planner.frozen is not None and set(result_planner.snapshot) != set(
+            result_planner.frozen
+        ):
+            raise ValueError("Historical dependency declarations changed after planning.")
+        if not dry_run:
+            result_planner.require_placement()
+        locations = {
+            row["evidence_id"]: row["directory"] for row in result_planner.report
+            if row["placement"] == "reuse"
+        }
+        dataset_ids = descriptor.dataset_input_ids
+        request = resources or ConfigurationResourceResolver.resolve(
+            config_path,
+            dataset_lookup=dataset_ids.__getitem__ if dataset_ids else None,
+        )
+        if reserved_job_id is not None and not dry_run:
+            try:
+                reservation = self.jobs.get(reserved_job_id, refresh=False)
+            except (KeyError, FileNotFoundError):
+                pass
+            else:
+                pinned_datasets = reservation.metadata.get("dataset_input_ids")
+                if pinned_datasets is not None and pinned_datasets != dataset_ids:
+                    raise ValueError("Dataset content changed since submission was enqueued.")
         gpu_mode = profile.gpu_access.effective_mode(profile.scheduler)
         if request.gpu_count > 0 and gpu_mode == "command":
             profile.gpu_access.require_owned_reservation_contract()
         resolution_profile = profile
+        if request.gpu_count == 0:
+            resolution_profile = replace(
+                profile, pytorch=TorchInstallationPolicy(profile.pytorch.channel, False)
+            )
         if request.gpu_count > 0:
             if profile.pytorch.channel == "cpu" or profile.pytorch.require_cuda is False:
                 raise ValueError(
@@ -256,7 +303,7 @@ class ControlPlane:
                     if profile.runtime_policy.strategy == "existing":
                         raise
             effective_profile = replace(
-                profile,
+                resolution_profile,
                 python=runtime.executable,
                 python_runtime=PythonRuntimePolicy("existing", runtime.executable),
             )
@@ -284,6 +331,8 @@ class ControlPlane:
             config_path,
             effective_profile,
             input_bindings=input_bindings,
+            dataset_input_ids=dataset_ids or None,
+            result_plan=result_planner.report,
             dependency_policy=(
                 {
                     "python_runtime": runtime.to_dict(),
@@ -298,6 +347,15 @@ class ControlPlane:
                 else None
             ),
         )
+        missing_results = tuple(
+            row for row in bundle.result_inputs if row["evidence_id"] not in locations
+        )
+        if missing_results and not dry_run:
+            if transport is None:
+                result_planner.require_placement()
+            else:
+                # Preserve manually materialized exact placements from earlier releases.
+                self._verify_result_inputs(transport, effective_profile, missing_results)
         if transport is not None and bundle.shared_inputs:
             notify("inputs")
             self._verify_shared_inputs(transport, effective_profile, bundle.shared_inputs)
@@ -360,8 +418,6 @@ class ControlPlane:
                 if cached.returncode != 0:
                     transport.put(bundle.directory, remote_dir)
             if dry_run:
-                if bundle.result_inputs:
-                    self._verify_result_inputs(transport, effective_profile, bundle.result_inputs)
                 remote_python = (
                     str(
                         PurePosixPath(storage.environment_root)
@@ -392,13 +448,6 @@ class ControlPlane:
                 library_policy = prepared.library_policy
                 library_evidence = prepared.library_evidence
                 dependency_resolution_id = prepared.dependency_resolution_id
-                if bundle.result_inputs:
-                    notify("inputs")
-                    self._verify_result_inputs(
-                        transport,
-                        replace(effective_profile, python=remote_python),
-                        bundle.result_inputs,
-                    )
                 if runtime is not None:
                     self.runtime_resolver.activate(profile, transport, runtime)
                 if prepared.environment_id not in {None, "existing"}:
@@ -542,6 +591,7 @@ class ControlPlane:
                 transport or self.factory.transport(profile),
                 executable,
                 library_policy=library_policy,
+                operational_changes="--accept-operational-changes" in run_arguments,
             )
         from lambdaforge.controlplane.ToolRuntimeService import ToolRuntimeService
         from lambdaforge.controlplane.ToolRuntimeSpecification import ToolRuntimeSpecification
@@ -566,6 +616,14 @@ class ControlPlane:
             reserved_job_id = reserved_job_id or JobService.new_id()
             binding_path = tool_service.bind_job(profile, transport, reserved_job_id, tool_bindings)
             command = ("env", f"LAMBDAFORGE_TOOL_RUNTIMES_PATH={binding_path}", *command)
+        if dataset_ids:
+            from lambdaforge.work.dataset_inputs import SNAPSHOT_VARIABLE
+
+            command = ("env", f"{SNAPSHOT_VARIABLE}={json.dumps(dict(dataset_ids))}", *command)
+        if locations:
+            from lambdaforge.work.ResultInput import RESULT_LOCATIONS
+
+            command = ("env", f"{RESULT_LOCATIONS}={json.dumps(locations)}", *command)
         if request.gpu_count > 0 and gpu_mode == "command":
             command = profile.gpu_access.wrap(command)
         environment_id = bundle.environment_id or "existing"
@@ -600,6 +658,10 @@ class ControlPlane:
                     "native_libraries": library_evidence,
                     **({"tool_runtimes": tool_bindings} if tool_bindings else {}),
                     **descriptor.metadata(),
+                    **(
+                        {"result_dependency_pins": result_planner.snapshot}
+                        if result_planner.report else {}
+                    ),
                     "execution_identity": f"{cluster}:{bundle.bundle_id}",
                     "remote_config_path": config,
                     "pytorch": torch_plan.to_dict() if torch_plan is not None else None,
@@ -878,24 +940,48 @@ except Exception as error:
 
     @staticmethod
     def _verify_recovery_binding_runtime(
-        transport: Transport, python: str, *, library_policy: NativeLibraryPolicy | None = None
+        transport: Transport,
+        python: str,
+        *,
+        library_policy: NativeLibraryPolicy | None = None,
+        operational_changes: bool = False,
     ) -> None:
         """A new preview helper must never attest an obsolete recovery worker implementation."""
+        from lambdaforge.work.RecoveryAllocationGuard import OPERATIONAL_RECOVERY_CONTRACT
         from lambdaforge.work.staged_input_identity import RECOVERY_BINDING_CONTRACT
+
+        extra = (
+            "from lambdaforge.work.RecoveryAllocationGuard import OPERATIONAL_RECOVERY_CONTRACT; "
+            "print(OPERATIONAL_RECOVERY_CONTRACT); "
+            "from lambdaforge.work.RecoveryConcurrency import CONCURRENCY_RECOVERY_CONTRACT; "
+            "print(CONCURRENCY_RECOVERY_CONTRACT); "
+            if operational_changes
+            else ""
+        )
 
         result = transport.run(
             (
                 *(library_policy.launch_prefix(python) if library_policy else ()),
                 python,
                 "-c",
-                "from lambdaforge.work.staged_input_identity import RECOVERY_BINDING_CONTRACT; "
+                extra
+                + "from lambdaforge.work.staged_input_identity import RECOVERY_BINDING_CONTRACT; "
                 "print(RECOVERY_BINDING_CONTRACT)",
             ),
             timeout=20,
         )
-        if result.returncode or result.stdout.strip() != RECOVERY_BINDING_CONTRACT:
+        from lambdaforge.work.RecoveryConcurrency import CONCURRENCY_RECOVERY_CONTRACT
+
+        expected = (
+            (OPERATIONAL_RECOVERY_CONTRACT + "\n" + CONCURRENCY_RECOVERY_CONTRACT + "\n")
+            if operational_changes
+            else ""
+        )
+        expected += RECOVERY_BINDING_CONTRACT
+        if result.returncode or result.stdout.strip() != expected:
             raise ValueError(
-                "Recovery worker runtime lacks bounded-role-chain-v2; inspection is read-only "
+                "Recovery worker runtime lacks the required recovery contracts "
+                f"({expected.replace(chr(10), ', ')}); inspection is read-only "
                 "and may use a newer controller helper. Prepare/bootstrap an updated managed LF "
                 "runtime before retry; do not patch historical environments "
                 "or change scientific YAML. "

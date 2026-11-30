@@ -9,7 +9,7 @@ import os
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TypeVar
+from typing import Any, TypeVar
 from uuid import uuid4
 
 from lambdaforge.controlplane.ProcessIdentity import ProcessIdentity
@@ -35,6 +35,7 @@ def shared_gpu_launch(
     waiter_ttl_seconds: float = 120.0,
     physical_free_bytes: int | None = None,
     on_wait: Callable[[str], None] | None = None,
+    on_blockers: Callable[[list[dict[str, Any]]], None] | None = None,
 ) -> T | None:
     """Serialize a fresh physical check and launch; contention leaves the Run queued.
 
@@ -85,12 +86,16 @@ def shared_gpu_launch(
             str(os.environ.get("LAMBDAFORGE_JOB_ID", "controller")),
         )
         own_study = (metadata or {}).get("study")
+        blockers: list[dict[str, Any]] = []
         remaining, retained = _startup_remaining(
             value.get("commitments", []),
             controller,
             own_study,
             observed_pid_bytes or {},
+            blockers=blockers if on_blockers is not None else None,
         )
+        if on_blockers is not None and blockers:
+            on_blockers(blockers[:12])
         ledger = {
             **value,
             "version": 3,
@@ -247,46 +252,28 @@ def _startup_remaining(
     controller: ProcessIdentity,
     study: object,
     observed: Mapping[int, int],
+    *,
+    blockers: list[dict[str, Any]] | None = None,
 ) -> tuple[int, list[dict]]:
     """Only peers' not-yet-observed startup bytes, never free memory minus resident bytes twice."""
     extra = 0
     retained = []
-    absent_owners: dict[tuple[int, float, str, str], bool] = {}
+    absent_owners: dict[tuple[int, float, str, str], dict[str, Any]] = {}
     for record in records:
         owner = ProcessIdentity.from_mapping(record["controller"])
         metadata = record["metadata"]
-        worker: ProcessIdentity | None = None
-        raw_path = metadata.get("worker_identity_path")
-        if raw_path:
-            path = Path(raw_path)
-            if path.is_symlink() or path.resolve() != path:
-                raise ValueError("Unsafe shared GPU worker identity.")
-            try:
-                if path.stat().st_size > 65536:
-                    raise ValueError("Oversized shared GPU worker identity.")
-                raw = json.loads(path.read_text())
-                if raw.get("controller_pid") != owner.pid:
-                    raise ValueError("Shared GPU worker controller mismatch.")
-                if (
-                    raw.get("controller_create_time") is not None
-                    and raw["controller_create_time"] != owner.create_time
-                ):
-                    raise ValueError("Shared GPU worker controller lifetime mismatch.")
-                worker = ProcessIdentity(
-                    int(raw["pid"]),
-                    int(raw.get("process_group", raw["pid"])),
-                    float(raw["create_time"]),
-                    "",
-                    owner.job_id,
-                )
-            except FileNotFoundError:
-                pass  # Spawn has not yet published its exact worker identity.
+        worker = _worker_identity(metadata, owner)
         status = worker.storage_status() if worker else owner.storage_status()
+        evidence = {
+            "reason": "WORKER_" + status.upper() if worker else "CONTROLLER_NOT_PROVEN_DEAD",
+            "worker": status if worker else "missing",
+        }
         if worker is None and status in {"dead", "reused"}:
             key = (owner.pid, owner.create_time, owner.job_id, str(metadata.get("job_state_path")))
             if key not in absent_owners:
-                absent_owners[key] = _job_absence_proven(metadata, owner)
-            if absent_owners[key]:
+                absent_owners[key] = _job_absence_evidence(metadata, owner)
+            evidence = absent_owners[key]
+            if evidence["proven"]:
                 continue
         if worker is not None and status in {"dead", "reused"}:
             continue
@@ -300,36 +287,263 @@ def _startup_remaining(
         ):
             continue  # This controller's native future envelopes already account for its Runs.
         resident = observed.get(worker.pid, 0) if worker is not None else 0
-        extra += max(0, int(record["startup_bytes"]) - resident)
+        amount = max(0, int(record["startup_bytes"]) - resident)
+        extra += amount
+        if amount and blockers is not None and len(blockers) < 12:
+            blockers.append({**_summary(record, owner, evidence), "unobserved_bytes": amount})
     return extra, retained
+
+
+def _worker_identity(metadata: Mapping[str, Any], owner: ProcessIdentity) -> ProcessIdentity | None:
+    raw_path = metadata.get("worker_identity_path")
+    if not raw_path:
+        return None
+    path = Path(raw_path)
+    if path.is_symlink() or path.resolve() != path:
+        raise ValueError("Unsafe shared GPU worker identity.")
+    try:
+        if path.stat().st_size > 65536:
+            raise ValueError("Oversized shared GPU worker identity.")
+        raw = json.loads(path.read_text())
+        if raw.get("controller_pid") != owner.pid:
+            raise ValueError("Shared GPU worker controller mismatch.")
+        if raw.get("controller_create_time") not in {None, owner.create_time}:
+            raise ValueError("Shared GPU worker controller lifetime mismatch.")
+        return ProcessIdentity(
+            int(raw["pid"]),
+            int(raw.get("process_group", raw["pid"])),
+            float(raw["create_time"]),
+            "",
+            owner.job_id,
+        )
+    except FileNotFoundError:
+        return None
 
 
 def _job_absence_proven(metadata: Mapping[str, object], owner: ProcessIdentity) -> bool:
     """Reconcile an orphan through native ownership, never age, missing PID or htop alone."""
+    return bool(_job_absence_evidence(metadata, owner)["proven"])
+
+
+def _job_absence_evidence(
+    metadata: Mapping[str, object], owner: ProcessIdentity, *, markers: Any = None
+) -> dict[str, Any]:
     raw_path = metadata.get("job_state_path")
     if not isinstance(raw_path, str):
-        return False
+        return {"proven": False, "reason": "JOB_STATE_PATH_MISSING"}
     path = Path(raw_path)
     if path.name != "state.json" or path.parent.name != owner.job_id or path.resolve() != path:
-        return False
+        return {"proven": False, "reason": "UNSAFE_JOB_STATE_PATH"}
     try:
         from lambdaforge.controlplane.ProcessSupervisor import ProcessSupervisor
 
         try:
             path.parent.stat()
         except FileNotFoundError:
-            # Deleting a finished Job also removes its worker identity. Do not turn its
-            # conservative cold-start envelope into a permanent whole-GPU reservation.
-            # Missing files/age alone are NOT proof: verify the parent ownership and use
-            # the same native per-Job process-marker/lifetime scope as normal observation.
             parent = path.parent.parent.stat()
             if os.name == "posix" and parent.st_uid != os.getuid():
-                return False
-            return ProcessSupervisor.detached_owner_absent(owner)
+                return {"proven": False, "reason": "FOREIGN_JOB_ROOT"}
+            probe = getattr(ProcessSupervisor, "detached_owner_evidence", None)
+            if probe is not None:
+                evidence = probe(owner, markers=markers)
+            else:
+                # A current controller may reconcile a ledger used by an older Study runtime.
+                owned, unresolved = (
+                    markers if markers is not None else (ProcessSupervisor._process_markers())
+                )
+                absent = ProcessSupervisor.detached_owner_absent(owner, markers=(owned, unresolved))
+                scope: dict[str, Any] = {}
+                ProcessSupervisor._marker_scope(
+                    scope,
+                    unresolved,
+                    [owner.create_time],
+                    boot_time=ProcessSupervisor._host_boot_time(),
+                )
+                evidence = {
+                    "reason": "OWNED_PROCESSES_ABSENT"
+                    if absent
+                    else "OWNED_PROCESSES_SURVIVE"
+                    if owned.get(owner.job_id)
+                    else "PROCESS_OWNERSHIP_UNRESOLVED",
+                    "unresolved_process_count": scope["unresolved_process_count"],
+                    "owned_process_count": len(owned.get(owner.job_id, ())),
+                    "excluded_unrelated_process_count": scope["excluded_unrelated_process_count"],
+                    "unresolved_pids": [
+                        row["pid"]
+                        for row in scope.get("unresolved_processes", ())
+                        if type(row.get("pid")) is int
+                    ],
+                }
+            return {**evidence, "proven": evidence["reason"] == "OWNED_PROCESSES_ABSENT"}
         for name in ("state.json", "request.json"):
             if (path.parent / name).stat().st_size > 2 * 1024 * 1024:
-                return False
-        observation = ProcessSupervisor.observe(path.parent)
-        return observation.get("provider_observation") in {"terminal", "lost_confirmed"}
+                return {"proven": False, "reason": "JOB_OWNERSHIP_RECORD_OVERSIZED"}
+        observation = (
+            ProcessSupervisor.observe(path.parent, markers=markers)
+            if markers is not None
+            else ProcessSupervisor.observe(path.parent)
+        )
+        return {
+            "proven": observation.get("provider_observation") in {"terminal", "lost_confirmed"},
+            "reason": observation.get("observation_reason", "PROVIDER_NOT_TERMINAL"),
+            "unresolved_process_count": observation.get("unresolved_process_count", 0),
+            "owned_process_count": observation.get("owned_process_count", 0),
+            "unresolved_pids": [
+                row["pid"]
+                for row in observation.get("unresolved_processes", ())
+                if type(row.get("pid")) is int
+            ],
+        }
     except (OSError, ValueError, TypeError, KeyError):
-        return False
+        return {"proven": False, "reason": "JOB_OWNERSHIP_EVIDENCE_UNAVAILABLE"}
+
+
+def _summary(
+    record: Mapping[str, Any], owner: ProcessIdentity, evidence: Mapping[str, Any]
+) -> dict[str, Any]:
+    return {
+        "reservation": record.get("id"),
+        "gpu": record.get("gpu_uuid"),
+        "job": owner.job_id,
+        "run": record["metadata"].get("run"),
+        "startup_bytes": record["startup_bytes"],
+        "expired": time.time() >= record["expires_at"],
+        "reason": evidence["reason"],
+        **{
+            key: evidence[key]
+            for key in (
+                "owned_process_count",
+                "unresolved_process_count",
+                "unresolved_pids",
+                "excluded_unrelated_process_count",
+            )
+            if key in evidence
+        },
+    }
+
+
+def reconcile_gpu_commitments(
+    job_root: Path,
+    *,
+    job_id: str | None = None,
+    apply: bool = False,
+    root: Path | None = None,
+) -> dict[str, Any]:
+    """Review or remove exact project commitments under the native per-device lock."""
+    from lambdaforge.controlplane.ProcessSupervisor import ProcessSupervisor
+
+    if job_id is not None and (
+        not job_id.startswith("job-")
+        or any(c not in "abcdefghijklmnopqrstuvwxyz0123456789-" for c in job_id)
+    ):
+        raise ValueError("GPU reconciliation requires an exact Job ID.")
+    if job_root.resolve() != job_root:
+        raise ValueError("GPU reconciliation requires an owned, absolute Job root.")
+    if root is None:
+        base = Path(
+            os.environ.get(
+                "LAMBDAFORGE_HOST_COORDINATION_ROOT", Path.home() / ".cache/lambdaforge/hosts"
+            )
+        )
+        root = base / host_identity() / "gpu-admission"
+    rows: list[dict[str, Any]] = []
+    if not root.exists() and not root.is_symlink():
+        return {"applied": apply, "reservations": rows, "removed": 0, "busy": []}
+    root = secure_root(root)
+    proofs: dict[tuple[str, int, float], dict[str, Any]] = {}
+    busy: list[str] = []
+    host = host_identity()
+    for stamp in sorted(root.glob("admission-*.json")):
+        with_lock = CrossProcessFileLock(
+            stamp.with_suffix(".lock"),
+            shared=not apply,
+            create=False,
+            timeout_seconds=0.1,
+            poll_interval_seconds=0.01,
+        )
+        try:
+            with_lock.acquire()
+        except (TimeoutError, FileNotFoundError):
+            busy.append(stamp.stem)
+            continue
+        try:
+            if stamp.is_symlink() or stamp.stat().st_size > 1024 * 1024:
+                raise ValueError("Unsafe shared GPU admission ledger.")
+            ledger = json.loads(stamp.read_text(encoding="utf-8"))
+            if not isinstance(ledger, dict):
+                raise ValueError("Invalid shared GPU admission ledger.")
+            token = ledger.get("token")
+            if (
+                not isinstance(token, str)
+                or not token.startswith(("GPU-", "MIG-"))
+                or stamp.stem != "admission-" + hashlib.sha256(token.encode()).hexdigest()
+                or not isinstance(ledger.get("commitments", []), list)
+            ):
+                raise ValueError("Invalid shared GPU admission ledger identity.")
+            retained = []
+            for record in ledger.get("commitments", []):
+                owner = ProcessIdentity.from_mapping(record["controller"])
+                if job_id is not None and owner.job_id != job_id:
+                    retained.append(record)
+                    continue
+                expected = job_root / owner.job_id / "state.json"
+                metadata = record["metadata"]
+                raw_path = metadata.get("job_state_path")
+                if raw_path != str(expected):
+                    # When deleting a matching exact ID, an unscoped row is not proof
+                    # that its evidence is disposable. Never act on another project's row.
+                    retained.append(record)
+                    if job_id is not None and raw_path is None:
+                        rows.append(
+                            {
+                                **_summary(record, owner, {"reason": "JOB_STATE_PATH_MISSING"}),
+                                "action": "retain",
+                            }
+                        )
+                    continue
+                if record.get("host") != host or record.get("gpu_uuid") != token:
+                    evidence = {"proven": False, "reason": "RESERVATION_HOST_OR_GPU_MISMATCH"}
+                else:
+                    status = owner.storage_status()
+                    if status not in {"dead", "reused"}:
+                        evidence = {"proven": False, "reason": "CONTROLLER_" + status.upper()}
+                    else:
+                        try:
+                            worker = _worker_identity(metadata, owner)
+                            worker_status = worker.storage_status() if worker else "missing"
+                        except (OSError, ValueError, KeyError, TypeError):
+                            worker_status = "unresolved"
+                        if worker_status not in {"dead", "reused", "missing"}:
+                            evidence = {
+                                "proven": False,
+                                "reason": "WORKER_" + worker_status.upper(),
+                            }
+                        else:
+                            key = (owner.job_id, owner.pid, owner.create_time)
+                            if key not in proofs:
+                                # Never reuse a host scan taken before this controller's
+                                # death: it could have launched a worker after that scan.
+                                proofs[key] = _job_absence_evidence(
+                                    metadata, owner, markers=ProcessSupervisor._process_markers()
+                                )
+                            evidence = proofs[key]
+                rows.append(
+                    {
+                        **_summary(record, owner, evidence),
+                        "action": ("removed" if apply else "release")
+                        if evidence["proven"]
+                        else "retain",
+                    }
+                )
+                if not (apply and evidence["proven"]):
+                    retained.append(record)
+            if apply and retained != ledger.get("commitments"):
+                atomic_write_text(stamp, json.dumps({**ledger, "commitments": retained}))
+        finally:
+            with_lock.release()
+    return {
+        "applied": apply,
+        "reservations": rows,
+        "removed": sum(row["action"] == "removed" for row in rows),
+        "busy": busy,
+    }

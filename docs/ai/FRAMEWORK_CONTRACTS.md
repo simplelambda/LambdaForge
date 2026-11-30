@@ -53,6 +53,11 @@ tracebacks. Local and remote run both return after durable asynchronous preparat
 
 ## Writing Work
 
+Freeze CV plans by dataset member ID and explicit exclusion groups. Fit preprocessing,
+threshold selection and JTT using only outer training members and inner validation; mark
+partial OOF scores and undefined labels honestly. CV uses ordinary Work callbacks, not a
+second lifecycle. See the [CV and label contracts](../MANUAL.md#guide-cross-validation).
+
 Ordinary Work evidence uses ResultStore.view/work_report and the same portable import/export, not a
 fake Study. ResultInput is exact read-only Execution evidence; ProductInput is independently sealed
 contracted content. Historical names must reject ambiguity. Launch input bindings are explicit typed
@@ -62,6 +67,9 @@ publication-only retry. See docs/MANUAL.md#guide-work-results. Metadata-only lis
 Product inputs may pin an exact registered `artifact` member; it remains within the same sealed
 contract/content identity and adds the member choice to consumer identity. Never turn it into a path
 selector or choose another member implicitly.
+Result dependencies may select registered `artifacts`. Their exact Execution/evidence pin and
+provider ownership survive retries. Same-site consumers reuse existing paths with native leases;
+metadata previews do not transfer bytes, create products or implicitly relay through a controller.
 
 Lifecycle foundations: `diagnostics/failure.py` owns operational failure classification, using
 existing ErrorCategory/RetryDisposition. Retry eligibility never bypasses ARI/headroom/budgets;
@@ -123,6 +131,21 @@ verify payload hashes. Single-Work recovery may review CPU/RAM/wall-time changes
 reuse old requests or relax physical parameters/input identity. Normalize historical staging
 display-name drift only; code changes require explicit acknowledgement. CLI and Work Console
 share native inspection/apply, hash pins, controller/recovery locks and GC dependencies.
+Single Works may explicitly declare `Work.recovery_allocation_guards` using the public
+`RecoveryAllocationGuard`: positive int allocation ceilings, increase-only, not scientific
+thresholds. Reuse the origin value only for recovery identity comparison, pass/audit reviewed
+effective values, and require separate `--accept-operational-changes` approval. Typed input bytes,
+datasets, physics, seeds, objectives, pruning, output contracts and all validators remain protected.
+No name heuristics, global identity exclusions, composed/Study policy fallback or edited origins.
+New worker contract `single-allocation-guard-v1` is required before native handoff.
+Fixed/repeated/adaptive Study recovery separately supports reviewed `execution.max_parallel` and
+`runs_per_gpu` via `study-concurrency-v1` and the same operational approval. Normalize ONLY these
+two fields (also their adaptive-search copies) against the authoritative historical resolved
+policy for identity comparison; send effective ceilings to dispatch/telemetry and audit them.
+Do not globally remove execution policy from fresh fingerprints or exempt budgets/retries, inputs,
+parameters, seeds, grid, objectives/pruning or products. Omitted fields inherit last-approved
+ceilings; explicit `auto`/integer changes require review. Preserve owner locks, physical budgets,
+adaptive controller state and successful Run bytes. Never recover an active Job or claim extra GPUs.
 Historical bounded staging uses explicit `bounded-role-v1` recovery bindings derived from the
 original owned bundle/configuration and Attempt input receipts. Verify original transport SHA-256
 and historical fingerprint, then verify current bytes under that exact role and reconstruct the
@@ -228,6 +251,19 @@ an atomic receipt published only after final-path checks under the native build/
 prefixes are not patched in place; valid prior frozen dependency receipts are migrated read-only.
 Failed/unsealed builds are not active or reusable; reference-aware cleanup is the only eviction
 authority. No blanket binary/text prefix replacements or tool-specific consumer wrappers.
+Interrupted publication reservations may be explicitly retired only with controller death,
+descendant/process proof, exact reservation CAS and no readiness receipt under the GC lock.
+Audit interrupted ownership before removal; never lose owner.json because publication.json remains.
+Exact `clean --environment ID` still respects active/recovery/build references and selects no other
+prefix/dependency/data. Incomplete installed evidence requires verified rebuild, not fabricated sealing.
+Missing SSH status/transport loss is unknown remote completion, never an ABI verdict or permission
+to replay commands. New independent operations may reconnect dead cached sessions. Transports
+read SSH channel files concurrently through actual EOF; exit/close/ready observations do not
+prove complete output. Explicit capture ceilings must fail with partial provenance, never truncate
+successful machine JSON. Conda metadata projection validates remote records, transfers only exact
+identity fields and never broadens compatibility or changes published environment identity.
+Runtime probes retain phase, status and bounded redacted outputs; CPU Work verification never allocates CUDA or
+invokes the GPU wrapper merely because the selected Torch wheel contains CUDA support.
 
 Managed Conda process startup binds `NativeLibraryPolicy` to the owned dependency prefix, including
 code layers, provider launch, supervisor and inherited children. Apply it before interpreter/site
@@ -254,6 +290,12 @@ protect both environments and scripts; GC rechecks exclusive leases before delet
 version receipts outside cache and reject drift. This is trusted tool execution, not a sandbox.
 Scientific checkpoint formats and input/output validation remain in consumer code. The CPU SLAE
 import/base-weight test is not CUDA or end-to-end adapter acceptance; see Manual §4.5.
+
+`manager="conda"` uses the native installer and a separate exact platform solve, with no
+implicit Python/pip or framework/consumer packages. Verify declared package-owned executables
+and inventory in the stable prefix before sealing or reusing it. No Python entrypoint bundle
+is required. Use `runtime(NAME).resource(relative)` for installed read-only paths contained in
+the prefix. Preserve GPU visibility, process-local PATH/loader and existing execution safeguards.
 
 ## Clustering contract
 
@@ -876,6 +918,9 @@ Publication failures protect artifacts/checkpoints and sealed candidates; `datas
 previews/applies bytes-only recovery without rerunning science or changing failed history. Inventory
 is read-only, merges (name, version, content ID), discovers all configured Console locations and
 shows conflicts without ambiguous mutations. See `docs/MANUAL.md#guide-dataset-reconstruction` (Spanish sibling).
+Direct Work submission resolves exact dataset IDs against the selected cluster's authoritative
+registry and matching manifest, even when the controller has no local entry. Pin these IDs across
+submission and worker startup. No implicit adoption, registration, replication or asset hashing.
 
 ## Control-plane invariants
 
@@ -986,6 +1031,9 @@ shared Studies and block new exclusive grants; Run admission uses per-physical-t
 fresh VRAM rechecks and cross-Study start staggering. Prefer observed compute-idle permitted GPUs;
 preserve best fit when all are busy/unknown. Never bypass CPU/RAM Job ceilings to exploit spare
 VRAM. Fixed/repeated Study parallelism counts required Runs, not just distinct candidates.
+GPU startup commitments are removed only under their native device lock. Before deleting an
+owned Job workspace, reconcile matching reservations while lifetime evidence is available.
+Expiration, missing Job files and physical headroom do not prove detached owner absence.
 Environment build contention waits through provisioning; optional cleanup defers under cache
 leases without weakening reference protection. Command requires an argv `command_prefix` for a site
 claim wrapper; never encode it as shell. Prefer a self-contained `gpu exec`-style wrapper. Optional
@@ -1053,3 +1101,21 @@ See the operational guide and acceptance ledger for unfinished requirements.
 4. Keep base dependencies light and providers lazy.
 5. Test the smallest changed subsystem, then ruff, mypy, broader retained suites, wheel build and an
    installed-wheel CLI/scaffold smoke. CUDA tests must be run or explicitly reported as unavailable.
+
+### Dataset member predicates and facets
+
+`DatasetService.members(..., filters=[{"field":"targets.dna_binding",
+"operator":"eq","value":1}], facets=True)` applies up to 16 AND predicates before
+pagination. Fields belong to `partitions`, `targets`, `metadata` or `display`;
+missing fields never match value/inequality predicates. `exists`/`missing` are
+explicit. Equality distinguishes booleans from numbers. Operators are `eq`, `ne`,
+`in`, `not_in`, `contains`, `gt`, `gte`, `lt`, `lte`, `exists`, `missing`.
+The native CLI accepts the same JSON through `datasets members --filters`, together
+with `--query`, `--partition` and `--facets`. No dataset assets or managed Python/GPU
+workload are opened to compute these views.
+
+Facets are global index domains, independent of the selected page/predicates:
+`facets.member_count`, `facets.fields[].field`, typed `values[{value,count}]`, and
+`truncated`. They include at most 64 scalar fields and 64 values per field; long
+strings and recognized credential fields are excluded. A truncated domain is not
+an exhaustive enumeration; arbitrary supported values remain queryable.

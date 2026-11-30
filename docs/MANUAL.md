@@ -23,6 +23,8 @@ This is the single public framework manual; detailed guides are chapters here. I
   - [6.1 Reuse, reconstruction and publication recovery](#61-reuse-reconstruction-and-publication-recovery)
   - [6.2 Native compressed replication](#62-native-compressed-replication)
   - [6.3 Explicit conflict management](#63-explicit-conflict-management)
+  - [Group-aware cross-validation, multilabel targets and JTT](#guide-cross-validation)
+  - [Resumable training, iterative JTT and portable evaluation](#guide-reusable-training)
 - [7. Sequence, parallelism, seeds and search](#7-sequence-parallelism-seeds-and-search)
   - [7.1 Intent-first defaults and resolved authority](#71-intent-first-defaults-and-resolved-authority)
   - [Scientific questions, confidence and practical regions](#scientific-questions-confidence-and-practical-regions)
@@ -692,6 +694,64 @@ extraction before claiming adapter acceptance. No WISDOM edit or cluster executi
 by this framework implementation. The consumer's existing failed Job must use native recovery
 only after that integration and compatible-code acknowledgement, not a fresh silent restart.
 
+#### Isolated Conda executables and resources
+
+Declare a named Conda tool in the consumer `pyproject.toml`. This is separate from the
+Work environment (`[tool.lambdaforge.environment]`) and from the existing Python tool backend:
+
+```toml
+[tool.lambdaforge.tool_runtimes.rosetta]
+manager = "conda"
+file = "environment-rosetta.yml"
+required_executables = ["rosetta_scripts"]
+```
+
+```yaml
+# environment-rosetta.yml, relative to the consumer project root
+channels:
+  - https://conda.rosettacommons.org
+  - conda-forge
+dependencies:
+  - rosetta=2026.47+release.d19ea13282=0
+```
+
+Use Conda MatchSpecs; do not add Python tool fields, a `pip:` section, or a destination prefix.
+For offline provisioning use `lockfile` plus `package_cache` instead of `file`: the native
+explicit lock pins the platform and SHA-256 of every cached package. Paths belong to the project.
+Conda tools need not contain Python. If the package requires it, Conda solves it independently;
+the project's Python, Foldseek or MMseqs2 versions need not change. LF and the consumer are
+not installed in the tool prefix. The Rosetta recipe uses the publisher's distribution;
+review and accept its license before provisioning it.
+
+Run `lf clusters bootstrap CLUSTER --project . --dry-run` to see the separate target plans, then
+the same command without `--dry-run` to prepare them. `--json` includes the plan or exact inventory.
+Managed submissions provision the same declarations before executing a Work. The native installer
+records channels, platform and exact package inventory, verifies the declared executable belongs
+to an installed Conda package, and seals the definitive prefix before reuse. It does not assume
+every binary accepts `--version`. Tool identity is separate from the main wheel/dependency identity:
+changes that leave the main wheel bytes and dependency policy unchanged reuse its environment.
+Named/Job references and use leases protect these prefixes through native storage cleanup.
+
+```python
+tool = self.tools.runtime("rosetta")
+tool.preflight()  # Verify the required executable is present; no installation.
+database = tool.resource("database")
+info = tool.run(["rosetta_scripts", "-help"], cwd=self.temp_dir, threads=1, timeout=60)
+```
+
+`resource(relative)` returns an existing file or directory as a `Path` and rejects paths or
+symlinks that escape the prefix. Use it for installed read-only data and pass the resulting path
+as an argv argument when the tool needs it. Only a bare executable name in the tool's `bin` is
+accepted; no fallback to the Work's `PATH`. The child gets its own PATH and native loader search
+paths, keeps the provider's GPU visibility, and uses the same bounded logs, cancellation, timeout
+and thread limits as other tools. The Work's environment is not modified. This is not a sandbox.
+
+The real Rosetta smoke test is opt-in and not run in normal CI. After reviewing its license,
+use a disposable Linux Python 3.11 LF environment and run
+`LF_TEST_ROSETTA_LICENSE_ACCEPTED=1 pytest -k optional_licensed_rosetta_tool_smoke tests/controlplane/test_conda_tool_runtimes.py`.
+It downloads the package locally and checks `rosetta_scripts -help` and the installed `database/`;
+it does not execute a scientific Work or validate the consumer's integration.
+
 ## 5. YAML reference
 
 Allowed top-level fields are `name`, `run`, `with`, `resources`, `seeds`, `search`, `objective` and
@@ -765,6 +825,17 @@ atomically renames it, then registers placement. An existing name/version with d
 is refused. DatasetArtifact v1 manifests remain readable because persisted research data outlives
 the authoring API.
 
+A successful `self.outputs.dataset(...)` publication is immediately usable on its publishing
+cluster. You do not need to import it or run `datasets reconcile` on the controller.
+`lf validate recipe.yaml` looks for an exact version in the project's controller index and,
+if not found there, in configured cluster inventories. Use `lf validate recipe.yaml --on CLUSTER`
+to also check that the selected cluster has a registered copy with a matching manifest.
+`lf run recipe.yaml --on CLUSTER` and the Console's Run Work dialog check the selected destination
+instead of requiring a controller-side copy. Remote direct submissions pin the observed content ID
+and verify it again in the worker. These checks read metadata, not dataset assets. If the copy is on
+a different cluster, replicate it explicitly. External imports and conflicting registrations still
+require their explicit workflows; validation never adopts a reference or changes the registry.
+
 ### 6.1 Reuse, reconstruction and publication recovery
 
 Use `lf datasets preflight NAME@VERSION --intent publish|reuse|rebuild --on CLUSTER` before costly
@@ -808,6 +879,163 @@ Delete removes owned bytes, remove keeps them; both block active consumers and a
 Console **Datasets → exact identity → Manage copies…** exposes the same confirmed actions.
 Other copies/old Runs are unchanged; unpinned operations remain fail-closed.
 See [details](#guide-dataset-reconstruction-conflicting-local-and-remote-registries).
+
+<a id="guide-cross-validation"></a>
+
+### Group-aware cross-validation, multilabel targets and JTT
+
+CV runs **inside** an ordinary `Work.run`, without a second scheduler or a model base class.
+See the executable [Python example](../examples/cross_validation.py) and
+[`cross-validation.yaml`](../examples/cross-validation.yaml). These use a synthetic dataset;
+run them with `lf run examples/cross-validation.yaml` from the checkout. Install the optional
+`lambdaforge[evaluation]` dependencies to solve stratified or size-constrained designs.
+
+```python
+from lambdaforge.data.index import DatasetIndex
+from lambdaforge.evaluation import FoldPlan, cross_validate, plan_folds
+
+# Use the exact folds already published in a managed dataset:
+plan = FoldPlan.from_members(DatasetIndex(dataset / "index.jsonl"), group_key="leakage_group")
+# Or plan a fresh design from IDs, inseparable groups and explicit strata:
+plan = plan_folds(ids, n_splits=3, groups=groups_by_id, strata=labels_by_id, seed=42)
+cv = cross_validate(plan, fit=fit, predict=predict, score=score, seed=training_seed)
+```
+
+- `plan_folds` never splits an explicit group or a transitive `must_link` component. Choose
+  the grouping policy before evaluation. Without strata it balances group sizes; with
+  categorical strata it uses a sparse SciPy MILP, minimizing missing observed classes before
+  balancing size and distributions. Inspect class counts and solver status in `plan.provenance`.
+  `require_coverage=True` refuses unachievable coverage instead of leaking samples. A category
+  absent from the entire source cannot be inferred. Optional `balance` columns are soft,
+  `size_slack` sets a hard size tolerance, and `time_limit` bounds each solve (or supply a
+  fixed `node_limit` instead). Preserve the
+  solved plan rather than re-solving against a different dataset or solver version.
+- `FoldPlan.to_dict()` can be written as a managed JSON output or dataset asset; use
+  `FoldPlan.read(..., expected_members=...)` to check its recorded identity and membership.
+  `plan.annotate(members)` supplies `partitions.fold` and a group column for a new index. It
+  rejects conflicting existing assignments. `from_members` accepts zero-based numbers or their
+  canonical decimal strings; supply a group key to check published leakage constraints.
+- `fit(FoldFit)` builds a fresh model and sees only outer **training** IDs; with
+  `inner_splits=...` it also receives a group-disjoint inner plan for validation, selecting
+  thresholds or tuning. `predict(model, evaluation_ids)` must return exactly one value per ID.
+  `score(predictions)` can score any prediction payload. The result separates per-fold scores,
+  mean/sample SD across folds with defined support, and a score computed on pooled out-of-fold
+  predictions. Selecting a subset never returns pooled OOF metrics. `fit_contexts` records
+  the seeds and inner plans; pass them back as `inner_plans={fold: plan, ...}` to reuse them
+  across variants without solving again. `on_fold` can record progress and artifacts via Work.
+
+Fit normalization, imputers and fold-local pretraining on training IDs only, before predicting
+the corresponding evaluation fold. Choose thresholds and stop epochs on inner validation, not
+on outer labels. Do not choose a model by outer OOF score and then report the same score as an
+independent estimate. CV orchestrates the folds sequentially within a Run; it does not checkpoint
+models or fit a deployment model automatically. For resumable fit callbacks, use the assessed
+plan identity and the fold namespace with Work checkpoints. These are normal consumer Python
+APIs, not new YAML keywords.
+
+**Targets.** A member index can already hold named categorical labels, independent binary
+labels, continuous values and small vectors. Store dense targets (e.g. images, spectrograms
+or per-point fields) as registered assets with a format/schema owned by your project. CV splits
+*samples*, irrespective of target shape. Use one categorical channel for multiclass, several
+binary channels for multilabel and explicit bins if you choose to stratify a continuous target.
+Do not pass a dense map directly as a stratum. `multilabel_metrics` accepts `[N,C]`
+probabilities, targets, a Boolean observation mask and per-label thresholds. Missing does not
+mean negative; AUROC/AP are undefined when either class is absent. It reports per-label,
+micro and macro results with support. `BinaryCrossEntropyWithLogitsLoss` and
+`MeanSquaredErrorLoss` accept optional `mask_key` and `sample_weight_key`; mean reduction
+divides by observed elements rather than the minibatch weight sum. Use native multiclass cross
+entropy for exclusive class IDs. With `SklearnEstimator`, check capabilities: native
+multioutput is supported by trees/forests; array/probability layout is backend-native.
+
+**Just Train Twice.** `lambdaforge.training.orchestration.just_train_twice` takes the exact
+training IDs, a fresh-model `fit(weights)`, a training-only `scan(model, ids)` and an
+`error_weight > 1`. It fixes the error set after the first fit and passes normalized sample
+weights to the second. `multilabel_errors` marks a sample when any *observed* label is wrong;
+fully unlabeled samples remain unassessed. For regression or dense targets, define what an
+error is explicitly. Select where the second stage starts with `start_from`:
+
+- `"initial"` (default): call `refit(weights)`, or call `fit(weights)` again, with a fresh
+  model. Both stages can load the same approved pretrained initialization.
+- `"best"`: call `continue_fit(chosen, weights)` with the exact state returned by `fit` and
+  used by `scan`. Return the best checkpoint from inner validation in `fit`; the framework
+  does not infer it from the last epoch. The continuation callback explicitly owns optimizer
+  and scheduler restoration. This mode skips the second fit if no weights would change.
+
+Provide both callbacks to switch modes with only `start_from`. Second-stage acceptance by
+validation is a separate policy owned by the project. The weights can feed native losses or
+sklearn's `sample_weight`. See
+[Liu et al., ICML 2021](https://proceedings.mlr.press/v139/liu21f.html) for the original method.
+
+For clustering diagnostics, `cluster_medoids` selects actual members from Euclidean vectors
+or a precomputed dissimilarity matrix. `neighborhood_agreement` reports shared-neighbor
+fraction on common IDs with explicit support, excluding unresolved ties at the cutoff.
+
+<a id="guide-reusable-training"></a>
+
+### Resumable training, iterative JTT and portable evaluation
+
+Run the synthetic [Work](../examples/reusable_training.py) with
+`lf run examples/reusable-training.yaml` to try all four APIs without a real dataset.
+
+**Iterative JTT.** Keep `just_train_twice` for the original two-stage behavior. To replace a
+project-local validation-gated round controller, prepare an immutable initialization with
+`self.checkpoints.file` (including any one-time pretraining). Then call:
+
+```python
+from lambdaforge.training.orchestration import iterative_jtt
+
+result = iterative_jtt(
+    self.checkpoints, train_ids,
+    namespace="fold-0/jtt", protocol_id=exact_protocol_id,
+    initial_checkpoint="fold-0/pretrained.pt",
+    fit=fit_round, scan=scan_training_errors, evaluate=validation_score,
+    max_rounds=4, start_from="best", mode="max", minimum_improvement=0.01,
+)
+```
+
+`fit_round(round)` builds a **new** managed file at `round.checkpoint_key`, starting from
+`round.source` and using `round.weights` on the stated training IDs. Use
+`self.checkpoints.file(round.checkpoint_key, build=...)` after the selected fit is
+complete. Never overwrite the source; commit within-round state in a separate namespace.
+`"initial"` reuses the same frozen initialization each time. `"best"` uses the last accepted
+checkpoint. `max_rounds` includes the initial fit. Scans receive only the exact sorted training
+IDs and return one Boolean or `None` (unassessed) per ID. The error set is refreshed after each
+accepted round; weights are fixed for the next round and normalized over the population, never
+per batch. No differentiated weights, exhausted budget, or a rejected candidate stops the loop.
+Only inner validation can assess a candidate; never use test or the outer evaluation fold.
+
+`result.checkpoint` is the accepted state even after rejection. `result.history` includes the
+rounds, source and candidate identities, weights, score and decision. The same call resumes
+registered rounds. A candidate saved before interruption is evaluated without fitting it again;
+evaluation/scanning can repeat if its decision had not been committed. The application supplies a
+stable, exact `protocol_id` for its fit/data/validation configuration and uses a separate namespace
+for each fold. Changes to the declared plan are rejected rather than silently treated as a retry.
+
+**PyTorch loops.** Replace an application-specific epoch continuation store with
+`TorchCheckpoint(self.checkpoints, namespace="fold-0/fit")` from `lambdaforge.training`.
+Call `restore_latest(model=..., optimizer=..., scheduler=..., amp=..., generators=...)` after
+constructing compatible objects and before opening the next iterator. It returns `None` for a
+new fit, or `completed_epochs` and `application`. Iterate from that epoch count and call
+`save_latest(epoch + 1, ...)` only after finishing the epoch, optimizer, scheduler and AMP
+updates. Named `torch.Generator` objects and global Python/NumPy/PyTorch RNG are restored.
+Pass explicit `cuda_devices=(...)` for the CUDA RNG you actually use, and put private generator
+states, patience counters or other caller state in `application` (tensors and plain containers).
+There is no implicit mid-epoch replay contract. Bitwise continuation assumes a compatible
+runtime, device and deterministic operations. `save_best` / `restore_best` select independent
+model-only inference weights; they never alter the latest resume head or restore its RNG.
+Use native Work outputs for durable inference publication. Snapshots are immutable and subject
+to normal checkpoint retention; choose a cadence appropriate to the model size.
+
+**Groups.** `group_diagnostics(ids, predictions, targets, mask=..., assignments=..., score=...)`
+joins numeric arrays by sample ID with existing `GroupAssignment` records. Supply
+`"assigned"`, `"noise"`, `"weak"`, or `"missing"`; an omitted ID stays missing. Group
+reports carry observation counts, distributions and task-specific metrics via
+`score(predictions, targets, paired_mask)`. Empty support never invokes the scorer. No clustering
+or assignment strength cutoff is fitted, and weak assignments keep their original group and score.
+
+**Topology.** Fit `SuperlevelMergeTree` as before, then use `MergeTree.save(path)` /
+`MergeTree.load(path)` or write `tree.to_dict()` as a managed JSON output. The versioned
+format preserves vertex order, original weights and the event forest, so loaded
+`components_at(threshold)` needs no edges and does not rerun the filtration.
 
 ## 7. Sequence, parallelism, seeds and search
 
@@ -2047,6 +2275,12 @@ or scientific launch. Waiting supervisors hold no training slots or GPU contexts
 the queue. Only terminal predecessors with released owned processes/resources permit admission;
 unknown, missing or uninspectable ownership blocks safely. Successful cleanup writes a release
 receipt so native cleanup can later remove old Job workspaces without losing ordering evidence.
+An empty, truncated or invalid predecessor `state.json` does not abort registration if its native
+`request.json` verifies the exact Job and placement: it remains an unknown blocking predecessor,
+not a completed Job. Queue inspection reports the affected metadata path without reading scientific
+files. If neither record establishes ownership, registration fails with that Job/path diagnostic
+and does not commit a ticket; use native Job inspection/cancellation, never edit queue/state files
+or treat an unreadable predecessor as released.
 Queue predecessors and prepared code/environments remain protected while needed. Queue waiting
 does not consume scientific training wall-time; native resource limits apply once admitted.
 
@@ -2476,6 +2710,21 @@ preview-first. `lf clean` plans reconstructible cache collection plus the same h
 terminal-Attempt compaction used automatically at completion. It retains active references,
 unpublished successful artifacts and lightweight evidence, rejects unsafe roots/symlinks and is
 idempotent. This also lets upgraded installations reclaim safe bulk left by older Jobs.
+
+For a terminal remote Work, preview with `lf delete WORK --json`; after review, apply with
+`lf delete WORK --apply --json`. The Console and `WorkService.delete(selector, apply=False)`
+use the same service. Each operation checks that a Python allowed by the target profile can
+start and load the native deletion collector. A managed profile can use its active environment,
+its configured Python or an already activated runtime (including the legacy environment pointer).
+A Python with only the standard library is not sufficient. The probe does not install or repair
+anything and does not stand in for the collector's ownership and retention checks.
+
+If no reader qualifies, the structured error has
+`context.reason_code = "STORAGE_DELETE_READER_UNAVAILABLE"` and lists bounded probe diagnostics.
+The affected workspace has not been verified absent, and its history is retained. Point the
+profile at an existing Python with compatible LambdaForge APIs or explicitly review managed
+recovery with `lf clusters bootstrap CLUSTER --project . --dry-run`. Run a fresh deletion preview
+after the reader is restored.
 
 Cluster **Clear storage…** uses the same preview/apply authority, confirms categories and shows
 background feedback. **Clear output** is not disk cleanup. The [storage guide](#guide-storage) documents
@@ -3428,6 +3677,34 @@ hardware leases require no migration.
 
 ## 19. Operational reliability
 
+### Reconcile shared GPU reservations
+
+A direct-host Job can be running while its Study has **0 active Runs**. Check
+`lf show WORK` or **Resources** in the Study workspace for peer startup reservations
+and their owning Job. These temporary commitments are distinct from actual free VRAM.
+
+```bash
+lf storage reconcile-gpu --on CLUSTER --job JOB_ID
+lf storage reconcile-gpu --on CLUSTER --job JOB_ID --apply
+```
+
+The first command is read-only. Remove `--job` to review this project's reservations on
+the selected host. Apply rechecks evidence under the same per-GPU admission lock and removes
+only reservations whose owned processes are proven absent. The existing Study retries
+admission on its next poll, without another submission. If a worker survives or process
+ownership is unresolved, the command preserves the reservation and reports the reason,
+with a bounded list of unresolved PIDs where available. Neither expiration, a missing PID
+or directory, nor free VRAM can certify absence. The operator can inspect the evidence on
+the execution host and retry the preview; do not edit the admission ledger manually.
+
+On Linux, an unreadable user-manager helper is excluded only if the system manager and
+kernel corroborate its PID, parentage, session and systemd `init.scope`. A process name
+or reparenting to PID 1 is not evidence of unrelated ownership.
+
+Workspace deletion reconciles verified GPU reservations before removing their Job evidence.
+It leaves the workspace in place if any matching commitment remains unresolved. Forgetting
+an unknown local history entry is not permission to delete its remote workspace or reservations.
+
 Use `lf health [JOB] [--refresh] --json` and `lf incidents --json` to inspect operational evidence
 separately from scientific results. `lf monitor start/stop/status/config/diagnose/once/install`
 controls an independent project observer; optional SMTP uses credential references and durable
@@ -3641,7 +3918,8 @@ with:
   previous:
     result:
       execution: previous-work
-      # run: run-...        # required to read an individual Run of a multi-Run Execution
+      artifacts: [checkpoint, validation-predictions]  # exact registered names, optional
+      # run: run-...        # optional exact Run restriction
       # attempt: 1          # optional exact Attempt; otherwise latest is pinned by the envelope
 ```
 
@@ -3650,8 +3928,52 @@ The consumer receives `lambdaforge.work.ResultInput`: immutable `metadata`, `con
 `result`, `outputs`, bounded `metric_curves()` and explicit verified `artifact(NAME)`. It is pickle-safe
 for spawned workers. Its identity is part of the consumer fingerprint and recorded inputs. It accepts
 finalized native/imported snapshots (including failures), never a mutable live result. Multi-Run evidence
-requires explicit Run selection before reading individual metrics/results/artifacts. Deleting its owning
-evidence can invalidate this dependency: it is not an autonomous model contract.
+requires explicit Run selection before reading individual metrics/results/artifacts.
+
+Use an exact Execution ID or a unique name in the current project. If a name is ambiguous,
+`lf validate` lists the matching IDs, dates, states and clusters. For example:
+
+```bash
+lf validate consumer.yaml --on CLUSTER
+lf explain consumer.yaml --on CLUSTER
+lf run consumer.yaml --on CLUSTER --dry-run
+```
+
+These commands and the Run Work dialog show the pinned identity, selected artifacts and their
+placement without transferring files. They check metadata and accessibility; they do not read
+each artifact to verify its checksum.
+
+For a producer already registered on the target cluster, submit the consumer with
+`lf run consumer.yaml --on CLUSTER`. No export, import, product publication or artifact copy is
+needed. The dependency fixes the original Execution and its evidence hash for all consumer Runs
+and retries, even if a later producer takes the same name. The optional artifact list limits
+artifact access to those names. Each listed name must exist on at least one eligible Run; whether
+it must exist on every Run is up to the consumer.
+
+See [producer YAML](../examples/result-producer.yaml) and [consumer YAML](../examples/result-consumer.yaml)
+for four seeds and two consumer variants per seed, implemented in
+[`examples.result_dependency`](../examples/result_dependency.py). The producer registers outputs with
+`self.outputs.file(NAME, filename=...)`. Artifact names and formats belong to the project:
+
+```python
+def run(self, reference: ResultInput, variant: int):
+    row = reference.select_run(seed=self.seed)
+    with reference.open_artifact("checkpoint", run_id=row["run_id"]) as stream:
+        # Read verified bytes using the project's own format.
+        ...
+```
+
+`reference.runs` exposes immutable Run metadata, including the latest recorded Attempt per
+logical Run. `select_run` raises on zero or multiple matches; it never picks a best score.
+Pass an exact Run ID and optionally an Attempt to `open_artifact`, which returns a read-only
+binary stream after verifying the registered size and checksum. For a tool that requires a
+path, `artifact` returns a verified path (including directory artifacts); treat it as read-only.
+
+Retention protects evidence referenced by planned, active or recoverable managed Jobs. Use
+`ProductInput` for independent retention after the producer is removed, not a historical
+`ResultInput`. A verified copy already materialized on another cluster may be reused. If
+there is none, the plan reports **requires transfer** and submission stops: selective
+remote-to-remote transfer is not yet available and no relay via the controller starts implicitly.
 
 <a id="guide-work-results-productinput-durable-scientific-content"></a>
 
@@ -4042,6 +4364,16 @@ project catalog before staging. Import the explicit product bundle there first; 
 not implicitly transfer large weights, expand a name to another representation or fall back to a
 Job-local catalog. Missing/incompatible products fail with a diagnostic; automatic dependency
 waiting or producer replanning is not yet implemented.
+
+Explicit product materialization prepares a temporary source capsule from the controller's
+installed LambdaForge and pure-Python TOML reader. Its SHA-256 is checked before each command;
+Python runs isolated from target packages, using the native ProductRegistry/ProductBundle
+verifiers. No pip, consumer/scientific dependencies, activation pointers or GPU reservations are
+involved. A compatible healthy Python is selected/provisioned by the cluster's existing Python
+policy, including its managed-install permission. Old broken environments remain intact.
+The owned capsule is removed after success or failure. Historical result materialization still
+requires the native result APIs on the target. Actual operation errors never cause retries
+under another interpreter.
 
 <a id="guide-products-portable-product-exportimport"></a>
 
@@ -5010,8 +5342,27 @@ lf clean --on CLUSTER --apply      # recheck and collect safe candidates
 In the Research Console, open **Clusters → your cluster → Clear storage…**. The operation
 previews reclaimable categories and protected references, requires confirmation, runs outside
 the UI loop and reports pending/success/failure in the activity panel. **Clear output** only
-clears the visible terminal text. Neither operation forgets scientific history. Use native
-`lf delete` or `lf jobs clear` for deliberate history deletion.
+clears the visible terminal text. **Clear storage…** compacts eligible files within terminal Job
+directories (for example, some redundant artifacts and expired successful checkpoints) and
+collects eligible cache; it never removes entire Job workspaces or history. Active or unresolved
+owners, recovery data and unreplaced scientific results can still account for substantial usage.
+
+To remove old Job directories, open **Work** or **Studies** and filter by cluster if needed.
+In the table, click the checkbox or press **Space** to mark a row; use **Shift+click** or
+**Shift+Up/Down** to mark a range. **Delete selected…** reviews the marked rows;
+**Delete all…** previews all eligible rows in the current filtered view, never hidden entries.
+The preview lists available bytes by Work and individual blockers. **Delete reviewed** removes only
+the successfully reviewed histories and verified terminal workspaces, rechecking scope and ownership.
+Active Jobs and referenced recovery history are not force-deleted. `UNKNOWN` entries can lose
+their local history only; their unverified workspace remains. Imported snapshots and Study Series
+are not part of this selection. After deleting old history, run **Clear storage…** again to preview
+newly unreferenced cache. Nothing forces removal of every cache entry. Export evidence you still
+need before deleting it. Native `lf delete` and `lf jobs clear` remain available from the CLI.
+
+**Datasets** has the same controls for physical copies. Select a location before deleting.
+The preview fixes the exact `NAME@VERSION`, content ID, location and path for each copy, including
+conflicting identities; replicas at other locations are untouched. If a registered copy is
+already missing, the preview reports registration removal only (no disk space reclaimed).
 
 Explicit storage inspection inventories owned directories. Normal resource probes use filesystem
 capacity and small lease records, not recursive scans, checkpoints or dataset assets. Reports
@@ -5252,6 +5603,58 @@ not removed. Old age, a remote-host PID lookup or an unreadable marker is not de
 The repair audit records intent before exact marker removal; it never deletes a build prefix itself.
 Orphan temporaries become ordinary GC candidates after verified release. An illegible legacy marker
 may remain protected until its ownership can be established; it does not block unrelated prefixes.
+
+#### Interrupted managed environment publication
+
+Missing SSH exit status or a disconnected session means **unknown remote completion**, not a
+Torch/SciPy incompatibility. Verification diagnostics retain phase/argv, exit status, bounded
+redacted stdout/stderr and timeout/connection evidence. A dead cached password-SSH session is
+reconnected for the next independent operation; the interrupted command is never automatically
+replayed. A warning on stderr alone is not evidence of an import/ABI failure.
+
+Password SSH captures stdout and stderr concurrently until both ChannelFile reads reach EOF;
+an early exit status, channel-close flag or temporarily empty ready buffer is not stream
+completion. UTF-8 is decoded after byte capture, preserving characters split across chunks.
+`PasswordSshTransport(..., capture_limit_bytes=64 * 1024**2)` defaults to a combined 64 MiB
+capture ceiling. Exceeding it raises an explicit partial-output transport error, never successful
+truncated JSON; use the native binary `stream()` API for bulk data instead. Timeout, lost session
+or missing exit status retains available partial evidence and never automatically replays commands.
+
+Conda inventory validation parses source records on the host and returns only name/version,
+build/build_string, channel/base_url and subdir. File/path arrays are not transferred; exact
+package, duplicate, missing and unmanaged-package checks still run. Errors distinguish malformed
+installed records, invalid transport/protocol responses and actual identity mismatches. A capture
+failure is not permission to delete/reseal a prefix: after updating the controller transport,
+the existing valid immutable environment can be reused through normal full verification.
+
+Submission uses the Work's GPU request: a CPU Work may use a CUDA-capable wheel without running
+the site GPU wrapper or allocating CUDA tensors during verification. GPU Works still require
+runtime/grant checks inside the configured wrapper and never broaden inherited device tokens.
+Both native-library import orders and exact package/tool checks remain mandatory.
+
+An unsealed prefix stays non-ready. LF does not seal an interrupted installation merely because
+Python imports succeed: an interrupted build may lack authoritative complete installed-inventory
+evidence. The supported recovery is explicit ownership reconciliation followed by targeted,
+reference-aware cleanup/rebuild. `storage repair --release-build` also accepts a matching retained
+`publication.json`: it verifies controller death, no installer descendants, unchanged reservation
+and absence of readiness before retiring the reservation under the GC lock. The audit retains the
+publication as `interrupted`; it neither edits prefix/dependency bytes nor creates readiness.
+
+```bash
+# All commands default to preview; substitute the exact cluster/environment identity.
+lf storage repair --on CLUSTER --release-build .environment-build-env-EXACT-ID.lock --json
+# Only after approval: repeat repair with --apply, then inspect a fresh cleanup plan.
+lf clean --on CLUSTER --environment env-EXACT-ID --json
+# Only after separate approval: repeat clean with --apply.
+```
+
+`--environment` is repeatable, implies environments-only and selects exact names (no paths/globs).
+Live, active, leased, unknown and recovery references still block deletion; unrelated environments,
+dependency prefixes, source datasets, checkpoints and scientific evidence are not selected. Normal
+bootstrap/submission then builds at the lifetime prefix and performs full verification before the
+atomic readiness receipt. There is no in-place repair or receipt-manufacturing shortcut. For a
+failed preparation with no admitted provider Job, inspect `lf retry JOB --dry-run --json`; its
+preparation-only plan is not a claim that the next real preparation has already succeeded.
 
 Repair preview additionally reports a clearly labelled hypothetical environment-cleanup plan after
 the selected repairs. That preview **cannot** authorize deletion. After approved repair, run `lf clean`
@@ -6339,6 +6742,58 @@ lf retry STUDY --config experiments/moved.yaml
 lf retry STUDY --config experiments/moved.yaml --accept-code-change
 ```
 
+#### Reviewed Study concurrency changes
+
+Fixed sweeps, repeated-seed and adaptive Studies may recover with different
+`execution.max_parallel` and/or `execution.runs_per_gpu` (positive integers or `auto`). These
+are operational ceilings, not new candidates or scientific parameters. Use the existing
+`--accept-operational-changes` acknowledgement independently from `--accept-code-change`.
+
+For example, leave all original scientific fields unchanged and set:
+
+```yaml
+execution:
+  max_parallel: 2
+  # Retain any original budgets/retry policy; do not copy unrelated new Work arguments.
+```
+
+Once the original Job is genuinely failed/cancelled/timed-out, inspect:
+
+```bash
+lf retry job-20261118085647-14b15067 --config .wisdom-recovery/v17b.yaml \
+  --accept-code-change --dry-run --json
+# Only after review and explicit researcher approval, not while the original Job is running:
+lf retry job-20261118085647-14b15067 --config .wisdom-recovery/v17b.yaml \
+  --accept-code-change --accept-operational-changes --json
+```
+
+The native preview shows original, previous-approved and effective limits, inherited fields,
+requested GPUs/packing ceilings, code compatibility and reused/retried/pending Run identities.
+Bare `lf` → Study → **Resume Study…** uses this same plan and separate code/operational checkboxes.
+No YAML flag, Work declaration, `RecoveryAllocationGuard` or private recovery runner is needed.
+
+Historical fingerprints already contain execution/search policy. Recovery reconstructs only these
+two original policy values for comparison against the immutable origin fingerprint; the dispatcher
+receives the reviewed effective values. Fresh Study identity rules are unchanged. The original
+Execution/Run IDs, design, successful Attempts/artifacts and checkpoints are never rewritten.
+Job approval provenance, `recovery-history.jsonl`, Attempt evidence and current telemetry audit the
+effective settings. The prepared worker must support `study-concurrency-v1`, in addition to the
+existing native recovery contracts; update/prepare current LF, never patch old environments.
+
+Retry-of-retry inherits a last-approved field if omitted from the selected YAML. Explicit values,
+including `auto`, take precedence and are reviewed again; omission never silently restores unsafe
+automatic packing. Corrupt/unapproved history is an error, not a fresh start. A default metadata
+preview may report an incompatible edited recipe while still listing preserved Runs; apply refuses
+it and requires an exact compatible `--config`. Explicit incompatible configurations are rejected.
+
+Only these concurrency fields are exempted during **owned recovery**. Changed `max_runs`, `max_time`,
+retry policy, parameters (including export-only Work arguments unless separately contracted),
+datasets/typed input bytes, grid, seed policy, objectives/pruning and products still fail. Adaptive
+controller state/proposals, seed racing, spent budgets and failed Attempt costs remain intact.
+Limits are ceilings, not memory guarantees: physical pressure, CPU/GPU admission, granted logical
+devices and `CUDA_VISIBLE_DEVICES` still determine actual safe parallelism. An active owner blocks
+recovery; no live Job cancellation, extra GPU claim or silent new Study is implied by approval.
+
 #### Sequential Work recovery
 
 `lf retry JOB --config pipeline.yaml --dry-run --json` also supports `steps` containing one
@@ -6427,6 +6882,71 @@ require explicit code-change acknowledgement; LF does not reinterpret changed ph
 as operational guards on the consumer's behalf.
 Original `execution.max_runs`/`execution.max_time` budgets are not reset: exhausted budgets block
 recovery. Changing the operational per-Attempt `resources.time` does not refund prior work.
+
+#### Explicit recovery allocation guards (single Work only)
+
+An argument in `with:` is scientific by default. LF never infers exceptions from its name,
+a docstring, YAML comment or MemoryError. Authors can explicitly declare a **positive integer,
+increase-only allocation guard** through the public API:
+
+```python
+from lambdaforge import Work
+from lambdaforge.work import RecoveryAllocationGuard
+
+class StructuralEnrichment(Work):
+    recovery_allocation_guards = {
+        "physics_maximum_voxels": RecoveryAllocationGuard(
+            reason="Reject an identical grid allocation; never coarsen or change physical targets."
+        )
+    }
+    # Keep the existing run() signature, equations and validators unchanged.
+    # physics_maximum_voxels must be an explicit int argument recorded in both YAML snapshots.
+```
+
+This author contract permits/rejects the **same** computed allocation. It must not change sources,
+equations, spacing, masking/labels, supervision, seeds, objectives, pruning, checkpoint semantics
+or output/publication contracts. LF cannot prove arbitrary application semantics: author and
+researcher must review this guarantee. Do not declare a scientific threshold to bypass recovery.
+Typed inputs, collections, floats, booleans, implicit/unrecorded defaults and nested selectors are
+not guards. This mechanism excludes Studies, fixed/repeated sweeps, Fleet and composed Works.
+Fresh submissions still include the argument in their identities; no global exclusion is added.
+
+A failed single Execution can adopt the declaration in an acknowledged compatible code revision
+without editing old records. Native recovery verifies the whole configuration against the original
+identity, substituting only the declared guard's **original** value for identity comparison while
+passing its reviewed **effective** value to `Work.run()` and `self.config`. Other changes still fail.
+Attempt identity parameters stay original; `request.json` separately records effective parameters
+and `operational_recovery`. Job approval metadata, `recovery-history.jsonl` and Attempt termination
+evidence retain exact original/effective values, reason, code identity, approval and resources.
+Later recoveries cannot decrease a previously accepted guard. Execution/Run/checkpoints and failed
+Attempt history remain owned and unchanged; budgets are never refunded.
+
+Review without launching or changing scientific state:
+
+```bash
+lf retry job-20261114083040-03345f81 \
+  --config experiments/preprocess/enrich_physics.yaml \
+  --accept-code-change --dry-run --json
+```
+
+`operational_recovery.changes.physics_maximum_voxels` must show `4000000 → 8000000`; check the
+original Run, next Attempt, checkpoint inventory and resources too. The Console's **Recover Work…**
+uses the same plan, shows the exact difference and requires a separate allocation-approval checkbox.
+Revalidating a YAML clears that approval. Code acknowledgement alone is insufficient.
+**Only after researcher approval**, apply using:
+
+```bash
+lf retry job-20261114083040-03345f81 \
+  --config experiments/preprocess/enrich_physics.yaml \
+  --accept-code-change --accept-operational-changes --json
+```
+
+No extra project recovery runner, private checkpoint copy or fresh Work is involved. Native access
+still checks checkpoint hashes and application validators still decide physical/schema compatibility;
+missing producers must complete before publication. Preview does not verify byte hashes, all 589
+proteins or the consumer's scientific classification. Deploy current LF by normal managed preparation:
+the worker must advertise `single-allocation-guard-v1` before handoff, not merely pass a preview using
+newer helper code. The example documents WISDOM integration; LF does not edit its declaration for you.
 
 ```sh
 # Inspect only; no Job creation, environment solve/preparation or checkpoint downloads.
@@ -8053,3 +8573,13 @@ ETL→dataset→model→sweep/HPO example. Build the working-tree wheel as above
 both `tools/build_operation_catalog.py` and `tools/build_cluster_schema.py`; builder freshness
 checks include both installed contracts. The wheel receipt pins actual packaged bytes/HEAD/dirty
 state without claiming the client's application bundle was updated.
+
+Dataset metadata reads (`inspect`, `member`, `members`, `summary`) use the configured
+bootstrap Python with isolated standard-library file reads. They do not activate or
+install the managed scientific environment, claim a GPU, or import a target-side
+LambdaForge package. The controller validates manifests with `DatasetArtifact` and
+streams index lines through `DatasetIndex`; pagination, partitions and sample identity
+retain the native contract. Manifests are limited to 4 MiB, index chunks to 128 KiB and
+individual index rows to 1 MiB. A changed file generation, symbolic path or transfer
+failure aborts observation rather than proving absence. Dataset asset checksums and
+mutating/verification operations retain their existing policies.

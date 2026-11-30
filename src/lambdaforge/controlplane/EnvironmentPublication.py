@@ -37,8 +37,10 @@ p.parent.mkdir(parents=True,exist_ok=True)
 try: p.mkdir()
 except FileExistsError:
  raise SystemExit('Managed prefix already exists without a reusable readiness receipt: '+str(p)+
-                  '. Preserved; inspect publication diagnostics and preview lf clean '
-                  '--environments-only. Never delete a live/recovery-referenced prefix.')
+                  '. Preserved; inspect lf storage repair --release-build '
+                  '.environment-build-'+p.name+'.lock, then preview lf clean --environment '+p.name+
+                  '. Builder death and reference checks are mandatory; never edit receipts '
+                  'or delete a live/recovery-referenced prefix.')
 owner=p.parent.parent/('.environment-build-'+p.name+'.lock')/'publication.json'
 if not owner.parent.is_dir() or owner.parent.is_symlink():
  raise SystemExit('Missing managed publication build lease')

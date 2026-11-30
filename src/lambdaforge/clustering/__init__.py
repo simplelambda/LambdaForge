@@ -7,6 +7,7 @@ from lambdaforge.LazyExports import LazyExports
 if TYPE_CHECKING:
     from .algorithms import DBSCAN, HDBSCAN, Agglomerative, KMeans, MiniBatchKMeans
     from .base import ArrayInput, ClusterCapabilities, Clusterer, ClusteringResult
+    from .diagnostics import NeighborhoodAgreement, cluster_medoids, neighborhood_agreement
     from .metrics import StabilityResult, adjusted_rand_index, silhouette_score, stability
 
 LazyExports.install(
@@ -17,6 +18,7 @@ LazyExports.install(
             "algorithms": ("DBSCAN", "HDBSCAN", "Agglomerative", "KMeans", "MiniBatchKMeans"),
             "base": ("ArrayInput", "ClusterCapabilities", "Clusterer", "ClusteringResult"),
             "metrics": ("StabilityResult", "adjusted_rand_index", "silhouette_score", "stability"),
+            "diagnostics": ("NeighborhoodAgreement", "cluster_medoids", "neighborhood_agreement"),
         }.items()
         for name in names
     },
@@ -32,8 +34,11 @@ __all__ = [
     "HDBSCAN",
     "KMeans",
     "MiniBatchKMeans",
+    "NeighborhoodAgreement",
     "StabilityResult",
     "adjusted_rand_index",
+    "cluster_medoids",
+    "neighborhood_agreement",
     "silhouette_score",
     "stability",
 ]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -154,6 +155,56 @@ def test_independent_access_session_requires_positive_lifetime_and_foreign_sessi
     assert ("foreign_session_origin" in value) == (fault is None)
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux systemd cgroups")
+@pytest.mark.parametrize("mismatch", [None, "pid", "cgroup", "parent", "timeout"])
+def test_system_manager_helper_requires_independent_kernel_and_manager_evidence(
+    monkeypatch, mismatch
+):
+    uid = 4507
+    group = "/user.slice/user-4507.slice/user@4507.service"
+    scope = f"0::{group}/init.scope"
+    parent = SimpleNamespace(
+        pid=1, is_running=lambda: True, create_time=lambda: 2.0, uids=lambda: (0, 0, 0)
+    )
+    leader = SimpleNamespace(
+        pid=40,
+        parent=lambda: parent,
+        ppid=lambda: 1,
+        is_running=lambda: True,
+        create_time=lambda: 140.0,
+        uids=lambda: (uid, uid, uid),
+    )
+    worker = SimpleNamespace(
+        pid=50,
+        ppid=lambda: 41 if mismatch == "parent" else 40,
+        create_time=lambda: 150.0,
+        is_running=lambda: True,
+        uids=lambda: (uid, uid, uid),
+    )
+    monkeypatch.setattr(os, "getuid", lambda: uid)
+    monkeypatch.setattr(os, "getsid", lambda _: 40)
+    monkeypatch.setattr(psutil, "Process", lambda _: leader)
+    monkeypatch.setattr(
+        Path, "read_text", lambda path: "0::/other" if mismatch == "cgroup" else scope
+    )
+
+    def show(*args, **kwargs):
+        if mismatch == "timeout":
+            raise subprocess.TimeoutExpired("systemctl", 1)
+        assert args[0][0] == "/usr/bin/systemctl" and "--system" in args[0]
+        pid = 44 if mismatch == "pid" else 40
+        return SimpleNamespace(
+            returncode=0, stdout=f"MainPID={pid}\nControlGroup={group}\nActiveState=active\n"
+        )
+
+    monkeypatch.setattr(subprocess, "run", show)
+    evidence = ProcessSupervisor._unreadable_process(worker)
+    scoped = {}
+    assert ProcessSupervisor._marker_scope(scoped, [evidence], [100.0]) == (mismatch is None)
+    if mismatch is None:
+        assert evidence["scope_evidence"] == "SYSTEM_USER_MANAGER_INIT_SCOPE"
+
+
 def test_same_inventory_snapshot_is_scoped_independently_for_each_job(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -202,11 +253,19 @@ def test_scan_retains_exact_markers_and_denial_metadata_not_a_global_flag(
         SimpleNamespace(
             pid=12,
             username=lambda: "researcher",
+            is_running=lambda: True,
             status=lambda: psutil.STATUS_SLEEPING,
             environ=denied,
         ),
         SimpleNamespace(pid=13, username=lambda: "foreign"),
         SimpleNamespace(pid=14, username=lambda: "researcher", status=lambda: psutil.STATUS_ZOMBIE),
+        SimpleNamespace(
+            pid=15,
+            username=lambda: "researcher",
+            is_running=lambda: False,
+            status=lambda: psutil.STATUS_SLEEPING,
+            environ=denied,
+        ),
     ]
     monkeypatch.setattr(psutil, "Process", lambda: current)
     monkeypatch.setattr(psutil, "process_iter", lambda *args: processes)
@@ -242,6 +301,81 @@ def test_shipped_observer_includes_scope_helpers_without_importing_remote_lambda
     monkeypatch.setattr(psutil, "process_iter", lambda *args: ())
     exec(code, {})
     assert json.loads(capsys.readouterr().out)["provider_observation"] == "terminal"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux systemd cgroups")
+@pytest.mark.parametrize("operation", ["observe", "inventory"])
+@pytest.mark.parametrize("manager_confirmed", [True, False])
+def test_shipped_observer_handles_denied_environment_in_pid1_session(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    operation: str,
+    manager_confirmed: bool,
+) -> None:
+    directory = host(tmp_path, monkeypatch)
+    code = ProcessScheduler._observation_code(operation)
+    uid = 4507
+    group = f"/user.slice/user-{uid}.slice/user@{uid}.service"
+    parent = SimpleNamespace(
+        pid=1, is_running=lambda: True, create_time=lambda: 2.0, uids=lambda: (0,) * 3
+    )
+    leader = SimpleNamespace(
+        pid=40, ppid=lambda: 1, parent=lambda: parent, is_running=lambda: True,
+        create_time=lambda: 140.0, uids=lambda: (uid,) * 3,
+    )
+
+    def environ() -> Any:
+        raise psutil.AccessDenied(50)
+
+    worker = SimpleNamespace(
+        pid=50, ppid=lambda: 40, is_running=lambda: True, create_time=lambda: 150.0,
+        uids=lambda: (uid,) * 3, status=lambda: psutil.STATUS_SLEEPING,
+        username=lambda: "owner", environ=environ,
+    )
+
+    def process(pid: int | None = None) -> Any:
+        if pid is None:
+            return worker
+        if pid == leader.pid:
+            return leader
+        raise psutil.NoSuchProcess(pid)
+
+    read_text = Path.read_text
+
+    def read(path: Path, *args: Any, **kwargs: Any) -> str:
+        if str(path) in {"/proc/40/cgroup", "/proc/50/cgroup"}:
+            return f"0::{group}/init.scope\n"
+        return read_text(path, *args, **kwargs)
+
+    manager_queries = []
+
+    def show(command: tuple[str, ...], **kwargs: Any) -> SimpleNamespace:
+        assert command[0] == "/usr/bin/systemctl" and "--system" in command
+        manager_queries.append(command)
+        pid = leader.pid if manager_confirmed else 44
+        return SimpleNamespace(
+            returncode=0, stdout=f"MainPID={pid}\nControlGroup={group}\nActiveState=active\n"
+        )
+
+    target = directory if operation == "observe" else tmp_path
+    monkeypatch.setattr(sys, "argv", ["observer", str(target)])
+    monkeypatch.setattr(os, "getuid", lambda: uid)
+    monkeypatch.setattr(os, "getsid", lambda _: leader.pid)
+    monkeypatch.setattr(psutil, "Process", process)
+    monkeypatch.setattr(psutil, "process_iter", lambda *args: [worker])
+    monkeypatch.setattr(psutil, "boot_time", lambda: 2.0)
+    monkeypatch.setattr(Path, "read_text", read)
+    monkeypatch.setattr(subprocess, "run", show)
+
+    exec(code, {})
+
+    payload = json.loads(capsys.readouterr().out)
+    state = payload if operation == "observe" else payload[0]["state"]
+    assert len(manager_queries) == 1
+    assert state["provider_observation"] == ("terminal" if manager_confirmed else "unknown")
+    assert state["unresolved_process_count"] == (0 if manager_confirmed else 1)
+    assert state["excluded_unrelated_process_count"] == (1 if manager_confirmed else 0)
 
 
 @pytest.mark.parametrize("state", ["cancelled", "failed", "running"])

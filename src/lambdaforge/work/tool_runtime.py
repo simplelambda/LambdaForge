@@ -6,10 +6,11 @@ import hashlib
 import json
 import os
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any
 
+from lambdaforge.controlplane.EnvironmentPublication import PUBLICATION_CONTRACT
 from lambdaforge.controlplane.NativeLibraryPolicy import NativeLibraryPolicy
 from lambdaforge.controlplane.TlsTrust import TlsTrust
 from lambdaforge.controlplane.ToolRuntimeService import (
@@ -22,13 +23,14 @@ from lambdaforge.work.tools import ToolResult, ToolService
 
 
 class IsolatedToolRuntime:
-    """Execute a named immutable Python tool with the enclosing Work's grants and logs."""
+    """Execute a named immutable tool with the enclosing Work's grants and logs."""
 
     def __init__(self, binding: Mapping[str, Any], owner: ToolService) -> None:
         self.binding = dict(binding)
         self.name = str(binding["name"])
-        self.python = Path(str(binding["python"])).absolute()
-        self.prefix = self.python.parent.parent
+        self.manager = str(binding.get("manager", "python"))
+        self.python = Path(str(binding["python"])).absolute() if self.manager == "python" else None
+        self.prefix = self.python.parent.parent if self.python else Path(str(binding["prefix"]))
         self.cache_root = self.prefix.parent.parent
         self.owner = owner
         self._verified = False
@@ -36,13 +38,27 @@ class IsolatedToolRuntime:
         for key in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "CONDA_PREFIX", "CONDA_DEFAULT_ENV"):
             environment.pop(key, None)
         environment["PYTHONNOUSERSITE"] = "1"
-        environment["VIRTUAL_ENV"] = str(self.prefix)
+        if self.manager == "conda":
+            environment["CONDA_PREFIX"] = str(self.prefix)
+            environment.pop("LD_PRELOAD", None)
+            environment.pop("DYLD_INSERT_LIBRARIES", None)
+            library = self.prefix / "lib"
+            inherited = [
+                item
+                for item in environment.get("LD_LIBRARY_PATH", "").split(os.pathsep)
+                if Path(item).is_absolute()
+            ]
+            environment["LD_LIBRARY_PATH"] = os.pathsep.join(
+                dict.fromkeys((str(library), *inherited))
+            )
+        else:
+            environment["VIRTUAL_ENV"] = str(self.prefix)
         trust = TlsTrust.from_mapping(binding.get("tls_trust"))
         if trust is not None:
             for assignment in trust.assignments():
                 key, value = assignment.split("=", 1)
                 environment[key] = value
-        path = os.pathsep.join((str(self.python.parent), "/usr/local/bin", "/usr/bin", "/bin"))
+        path = os.pathsep.join((str(self.prefix / "bin"), "/usr/local/bin", "/usr/bin", "/bin"))
         self._runner = ToolService(
             owner._log,
             max_threads=owner._max_threads,
@@ -92,25 +108,40 @@ class IsolatedToolRuntime:
         with owner._lock:
             owner._runtime_provenance[name] = {
                 "name": f"isolated:{name}",
-                "path": str(instance.python),
-                "version": str(binding["policy"]["python"]),
+                "path": str(instance.python or instance.prefix),
+                "version": str(binding["policy"].get("python", binding["resolution_id"])),
                 "runtime_identity": str(binding["environment_id"]),
                 "resolution_identity": str(binding["resolution_id"]),
                 "declaration_identity": str(binding["contract_id"]),
+                **(
+                    {"manager": "conda", "native_environment": binding["native_environment"]}
+                    if instance.manager == "conda"
+                    else {}
+                ),
             }
         return instance
 
     def _check_receipt(self) -> None:
-        if self.prefix.parent.name != "environments" or not self.prefix.name.startswith(
-            "env-tool-"
+        if (
+            not self.prefix.is_absolute()
+            or ".." in self.prefix.parts
+            or self.prefix.parent.name != "environments"
+            or not self.prefix.name.startswith("env-tool-")
+            or any(value in str(self.prefix) for value in (os.pathsep, "\r", "\n", "\0"))
         ):
             raise ValueError("Isolated runtime interpreter is outside a native tool environment.")
         if any(path.is_symlink() for path in (self.prefix, *self.prefix.parents)):
             raise ValueError("Isolated runtime prefix must not traverse symlinks.")
         marker = self.prefix / ".lambdaforge-environment.json"
-        if marker.is_symlink() or not marker.is_file() or not self.python.is_file():
+        if (
+            marker.is_symlink()
+            or not marker.is_file()
+            or (self.python is not None and not self.python.is_file())
+        ):
+            target = self.binding.get("cluster", os.environ.get("LAMBDAFORGE_CLUSTER", "local"))
             raise RuntimeError(
-                f"Isolated runtime {self.name!r} is missing; bootstrap it before Work execution."
+                f"Isolated runtime {self.name!r} is missing. "
+                f"Run lf clusters bootstrap {target} --project ."
             )
         record = json.loads(marker.read_text())
         if (
@@ -120,6 +151,18 @@ class IsolatedToolRuntime:
             or record.get("dependency_resolution_id") != self.binding["resolution_id"]
         ):
             raise ValueError("Isolated runtime receipt does not match its owned binding.")
+        if self.manager == "conda" and (
+            record.get("manager") != "conda"
+            or record.get("publication_contract") != PUBLICATION_CONTRACT
+            or record.get("installation_prefix") != str(self.prefix)
+            or record.get("native_environment") != self.binding.get("native_environment")
+            or self.prefix.name != self.binding.get("environment_id")
+        ):
+            raise ValueError("Isolated Conda receipt does not match its immutable exact solve.")
+        if self.manager == "conda" and not (self.prefix / "lib").resolve().is_relative_to(
+            self.prefix
+        ):
+            raise ValueError("Isolated Conda library directory escaped its prefix.")
 
     @contextmanager
     def _lease(self) -> Iterator[None]:
@@ -129,6 +172,13 @@ class IsolatedToolRuntime:
             timeout_seconds=10,
             poll_interval_seconds=0.05,
         )
+        with ExitStack() as leases:
+            leases.enter_context(environment)
+            if self.manager == "python":
+                leases.enter_context(self._code_lease())
+            yield
+
+    def _code_lease(self) -> CrossProcessFileLock:
         code_id = self.binding["entrypoint_bundle_id"]
         if (
             not isinstance(code_id, str)
@@ -136,14 +186,26 @@ class IsolatedToolRuntime:
             or any(c not in "abcdefghijklmnopqrstuvwxyz0123456789-" for c in code_id)
         ):
             raise ValueError("Unsafe isolated tool code bundle identity.")
-        code = CrossProcessFileLock(
+        return CrossProcessFileLock(
             self.cache_root / f".tool-runtime-use-{code_id}.lock",
             shared=True,
             timeout_seconds=10,
             poll_interval_seconds=0.05,
         )
-        with environment, code:
-            yield
+
+    def resource(self, relative: str | os.PathLike[str]) -> Path:
+        """Locate an existing file/directory inside this immutable prefix; treat it as read-only."""
+        path = Path(relative)
+        if not path.parts or path.is_absolute() or ".." in path.parts:
+            raise ValueError("Tool resource paths must be relative and contained in the prefix.")
+        with self._lease():
+            self._check_receipt()
+            resolved = (self.prefix / path).resolve(strict=True)
+            if not resolved.is_relative_to(self.prefix) or not (
+                resolved.is_dir() or resolved.is_file()
+            ):
+                raise ValueError("Tool resource escaped its prefix or is not a file/directory.")
+            return resolved
 
     def entrypoint(self, name: str) -> Path:
         """Return an explicitly staged and hash-verified small Python entrypoint."""
@@ -172,10 +234,16 @@ class IsolatedToolRuntime:
         return path
 
     def preflight(self) -> ToolResult:
-        """Verify imports/ABI on granted logical GPUs; never install weights or packages."""
+        """Verify Python imports/ABI or Conda executables; never install packages or weights."""
         with self._lease():
             self._check_receipt()
             policy = self.binding["policy"]
+            if self.manager == "conda":
+                for name in self.binding["native_environment"]["required_executables"]:
+                    self._conda_executable(name)
+                self._verified = True
+                return ToolResult(f"{self.name}:preflight", (), 0, "", "", 0.0)
+            assert self.python is not None
             cuda = policy.get("torch_cuda", "cpu") != "cpu"
             result = self._runner.run(
                 (
@@ -192,6 +260,20 @@ class IsolatedToolRuntime:
             self._verified = True
             return result
 
+    def _conda_executable(self, name: str) -> Path:
+        if Path(name).name != name or name in {"", ".", ".."}:
+            raise ValueError("Conda tool executables must be bare names from the isolated bin.")
+        candidate = self.prefix / "bin" / name
+        if (
+            not candidate.resolve().is_relative_to(self.prefix)
+            or not candidate.is_file()
+            or not os.access(candidate, os.X_OK)
+        ):
+            raise ValueError(
+                f"Executable {name!r} is unavailable inside isolated tool {self.name!r}."
+            )
+        return candidate
+
     def run(
         self,
         command: Sequence[str | os.PathLike[str]],
@@ -202,7 +284,7 @@ class IsolatedToolRuntime:
         timeout: float | None = None,
         check: bool = True,
     ) -> ToolResult:
-        """Run argv; use ``python`` and declared entrypoints for explicit file exchange."""
+        """Run argv from the isolated bin; Python tools may use staged entrypoints."""
         if not command:
             raise ValueError("Tool command cannot be empty.")
         with self._lease():
@@ -210,10 +292,30 @@ class IsolatedToolRuntime:
             if not self._verified:
                 self.preflight()
             values = tuple(os.fspath(value) for value in command)
-            if values[0] == "python" or Path(values[0]).absolute() == self.python:
+            if self.manager == "conda":
+                if env and any(
+                    str(key).upper()
+                    in {
+                        "LD_LIBRARY_PATH",
+                        "LD_PRELOAD",
+                        "DYLD_LIBRARY_PATH",
+                        "DYLD_INSERT_LIBRARIES",
+                        "CONDA_DEFAULT_ENV",
+                        "HIP_VISIBLE_DEVICES",
+                        "ROCR_VISIBLE_DEVICES",
+                        "GPU_DEVICE_ORDINAL",
+                    }
+                    for key in env
+                ):
+                    raise ValueError(
+                        "Conda tool environment cannot override isolated loader or GPU variables."
+                    )
+                values = (str(self._conda_executable(values[0])), *values[1:])
+            elif values[0] == "python" or Path(values[0]).absolute() == self.python:
+                assert self.python is not None
                 values = (str(self.python), "-I", *values[1:])
             else:
-                candidate = self.python.parent / values[0]
+                candidate = self.prefix / "bin" / values[0]
                 if Path(values[0]).name != values[0] or not candidate.is_file():
                     raise ValueError(
                         "Tool executables must be named members of the isolated runtime bin."

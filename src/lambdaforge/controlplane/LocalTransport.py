@@ -11,6 +11,7 @@ from pathlib import Path
 from lambdaforge.controlplane.BinaryCommand import BinaryCommand, subprocess_stream
 from lambdaforge.controlplane.CommandResult import CommandResult
 from lambdaforge.controlplane.RemoteCommandTimeout import RemoteCommandTimeout
+from lambdaforge.controlplane.SecretRedactor import SecretRedactor
 from lambdaforge.controlplane.Transport import Transport
 
 
@@ -38,7 +39,13 @@ class LocalTransport(Transport):
                 timeout=timeout,
             )
         except subprocess.TimeoutExpired as error:
-            raise RemoteCommandTimeout(" ".join(command), float(timeout or 0)) from error
+            failure = RemoteCommandTimeout(" ".join(command), float(timeout or 0))
+            for name in ("stdout", "stderr"):
+                captured = getattr(error, name, None) or ""
+                if isinstance(captured, bytes):
+                    captured = captured.decode("utf-8", errors="replace")
+                setattr(failure, name, SecretRedactor.redact(captured))
+            raise failure from error
         return CommandResult(completed.returncode, completed.stdout, completed.stderr)
 
     def put(self, source: str | Path, destination: str | Path) -> None:

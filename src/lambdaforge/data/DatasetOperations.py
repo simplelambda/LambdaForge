@@ -205,18 +205,14 @@ class DatasetOperations:
         root: str | Path,
         *,
         partitions: dict[str, str] | None = None,
+        query: str = "",
+        filters: list[dict[str, Any]] | None = None,
+        facets: bool = False,
         offset: int = 0,
         limit: int = 100,
     ) -> dict[str, Any]:
-        """Return a bounded logical-member page from a v2 dataset."""
-        index = cls._index(root)
-        values = index.members(partitions=partitions, offset=offset, limit=limit)
-        return {
-            "offset": offset,
-            "limit": limit,
-            "members": [member.to_dict() for member in values],
-            "returned": len(values),
-        }
+        """Return an exact filtered, bounded logical-member page from a v2 dataset."""
+        return cls._index(root).page(partitions=partitions, query=query, filters=filters, facets=facets, offset=offset, limit=limit)
 
     @classmethod
     def member(cls, root: str | Path, member_id: str) -> dict[str, Any]:
@@ -353,6 +349,8 @@ class DatasetOperations:
             payload = cls.members(
                 root,
                 partitions=options.get("partitions"),
+                query=options.get("query", ""),
+                filters=options.get("filters"), facets=options.get("facets", False),
                 offset=int(options.get("offset", 0)),
                 limit=int(options.get("limit", 100)),
             )

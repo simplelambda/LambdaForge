@@ -42,6 +42,7 @@ from lambdaforge.tui.models import PALETTE_ACTIONS, ConsoleAction
 from lambdaforge.tui.screens.Base import DataScreen, EntitySelected
 from lambdaforge.tui.screens.ClusterScreen import ClusterScreen
 from lambdaforge.tui.screens.DatasetScreen import DatasetScreen
+from lambdaforge.tui.screens.DeletableDataScreen import DeletableDataScreen
 from lambdaforge.tui.screens.ExecutionQueueDialog import ExecutionQueueDialog
 from lambdaforge.tui.screens.OverviewScreen import OverviewScreen
 from lambdaforge.tui.screens.ProductScreen import (
@@ -1016,7 +1017,9 @@ class WorkLaunchDialog(ModalScreen[dict[str, Any] | None]):
 
         def run() -> None:
             try:
-                validation = self.services.validate_work(path, **options)
+                validation = self.services.validate_work(
+                    path, cluster=None if cluster.startswith("fleet:") else cluster, **options
+                )
                 if not validation.get("valid"):
                     errors = validation.get("errors")
                     detail = (
@@ -1025,7 +1028,9 @@ class WorkLaunchDialog(ModalScreen[dict[str, Any] | None]):
                         else "Work configuration is invalid."
                     )
                     raise ValueError(detail)
-                explanation = self.services.explain_work(path, **options)
+                explanation = validation.get("explanation")
+                if not isinstance(explanation, dict):
+                    explanation = self.services.explain_work(path, **options)
             except Exception as error:
                 self.app.call_from_thread(self._preview_failed, error, "validation")
                 return
@@ -1066,27 +1071,49 @@ class WorkLaunchDialog(ModalScreen[dict[str, Any] | None]):
         # Validation and submission are one operation from the user's perspective. Keep
         # the modal in a visible busy state between both phases; a large/non-standard
         # explanation must never prevent an already validated Work from being queued.
+        dependencies = explanation.get("result_inputs") or ()
+        needs_transfer = any(row["placement"] == "requires-transfer" for row in dependencies)
         self._set_busy(
-            True,
-            f"Validated {explanation.get('name', path.stem)} · submitting to {cluster}…",
+            not needs_transfer,
+            "Submission blocked · no verified copy on the destination."
+            if needs_transfer
+            else f"Validated {explanation.get('name', path.stem)} · submitting to {cluster}…",
         )
         preview = self.query_one("#launch-preview-content", Static)
+        heading = (
+            "TRANSFER REQUIRED · NO COPY STARTED"
+            if needs_transfer
+            else "VALIDATION SUCCEEDED · SUBMISSION STARTED"
+        )
         try:
             preview.remove_class("validation-error")
+            if needs_transfer:
+                preview.add_class("validation-error")
             rendered = structured_text(
                 {
+                    **({"historical_dependencies": dependencies} if dependencies else {}),
                     "configuration": str(path),
-                    "validation": validation,
-                    "resolved_plan": explanation,
+                    "validation": {
+                        key: value for key, value in validation.items()
+                        if key not in {"explanation", "result_dependency_pins"}
+                    },
+                    "resolved_plan": {
+                        key: value for key, value in explanation.items() if key != "result_inputs"
+                    },
                 },
-                heading="VALIDATION SUCCEEDED · SUBMISSION STARTED",
+                heading=heading,
                 limit=80,
             )
         except Exception as error:
             rendered = (
-                "VALIDATION SUCCEEDED · SUBMISSION STARTED\n"
+                f"{heading}\n"
                 f"Configuration           {path}\n"
                 f"Preview unavailable     {type(error).__name__}: {error}"
+            )
+        if needs_transfer:
+            rendered += (
+                "\nChoose a destination that already has this exact evidence. "
+                "No files were transferred and no Work was submitted."
             )
         try:
             # Explanations contain authored docstrings and parameter values. They are
@@ -1095,17 +1122,24 @@ class WorkLaunchDialog(ModalScreen[dict[str, Any] | None]):
             preview.scroll_visible(animate=False)
         except Exception as error:
             self._set_busy(
-                True,
+                not needs_transfer,
                 f"Validated · preview unavailable ({type(error).__name__}) · "
-                f"submitting to {cluster}…",
+                + ("no Work submitted." if needs_transfer else f"submitting to {cluster}…"),
             )
         finally:
             # Presentation is diagnostic only. A validated Work must still reach the
             # durable enqueue boundary if a terminal/rendering implementation rejects
             # an otherwise harmless preview value.
-            self._submit(path, cluster, already_busy=True)
+            if not needs_transfer:
+                self._submit(
+                    path, cluster, already_busy=True,
+                    result_dependency_pins=validation.get("result_dependency_pins"),
+                )
 
-    def _submit(self, path: Path, cluster: str, *, already_busy: bool = False) -> None:
+    def _submit(
+        self, path: Path, cluster: str, *, already_busy: bool = False,
+        result_dependency_pins: Mapping[str, Any] | None = None,
+    ) -> None:
         if self._busy and not already_busy:
             return
         if not already_busy:
@@ -1119,6 +1153,8 @@ class WorkLaunchDialog(ModalScreen[dict[str, Any] | None]):
                 )
                 if queued:
                     options["execution_queue"] = True
+                if result_dependency_pins:
+                    options["result_dependency_pins"] = result_dependency_pins
                 result = self.services.submit_work(path, cluster, **options)
             except Exception as error:
                 self.app.call_from_thread(self._preview_failed, error, "submission")
@@ -1243,6 +1279,16 @@ class LambdaForgeApp(App[None]):
         yield Footer()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
+        button = event.button.id or ""
+        page_name, separator, action = button.partition("-delete-")
+        if (
+            separator
+            and page_name in {"work", "studies", "datasets"}
+            and action in {"selected", "all"}
+        ):
+            event.stop()
+            self._delete_browser_rows(page_name, all_visible=action == "all")
+            return
         if event.button.id == "nav-agents":
             from lambdaforge.ProjectContext import ProjectContext
             from lambdaforge.tui.screens.AgentWorkspace import AgentWorkspace
@@ -1317,6 +1363,7 @@ class LambdaForgeApp(App[None]):
 
     def on_resize(self, event: Resize) -> None:
         self.screen.set_class(event.size.width < 90, "narrow")
+        self.screen_stack[0].set_class(event.size.height <= 28, "short")
 
     def show_screen(self, name: str) -> None:
         selected: DataScreen | None = None
@@ -1332,6 +1379,50 @@ class LambdaForgeApp(App[None]):
                 else selected.query_one("#screen-table")
             )
             table.focus()
+
+    def _delete_browser_rows(self, name: str, *, all_visible: bool) -> None:
+        from collections.abc import Sequence
+
+        from lambdaforge.tui.screens.HistoryDeletion import DeletionScope, HistoryDeletion
+
+        page = self.query_one(f"#{name}", DeletableDataScreen)
+        location = page.target if isinstance(page, DatasetScreen) else None
+        if location == "":
+            self.notify("Choose a dataset location before deleting copies.", severity="warning")
+            return
+        entries = {
+            key: item for item in page.deletion_rows()
+            if (key := page.deletion_key(item)) is not None
+            and (all_visible or not page.marked or key in page.marked)
+        }
+        if not entries:
+            self.notify("No native entries match the current selection.", severity="warning")
+            return
+        if isinstance(page, DatasetScreen):
+            copies = {key: page.deletion_copy(item) for key, item in entries.items()}
+            labels = {key: f"{row['dataset']} · {row['id']}" for key, row in copies.items()}
+        else:
+            copies = {}
+            labels = {
+                key: f"{item.get('name', key)} · {item.get('cluster', 'local')} · "
+                f"{item.get('state', 'unknown')} · {key}"
+                for key, item in entries.items()
+            }
+
+        def delete(ids: Sequence[str], reviewed: DeletionScope | None) -> dict[str, Any]:
+            if location is not None:
+                return self.services.delete_dataset_copies(
+                    {key: copies[key] for key in ids}, cluster=location, reviewed=reviewed
+                )
+            return self.services.delete_works(ids, reviewed=reviewed)
+
+        self.push_screen(
+            HistoryDeletion(
+                labels, delete, marks=page.marked.copy(), all_visible=all_visible,
+                dataset_target=location,
+            ),
+            lambda changed: page.reload() if changed else None,
+        )
 
     def on_entity_selected(self, message: EntitySelected) -> None:
         """Push the real entity workspace selected with Enter or the right arrow."""

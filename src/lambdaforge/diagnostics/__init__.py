@@ -1,5 +1,7 @@
 """Actionable diagnostics for operational LambdaForge boundaries."""
 
+from typing import TYPE_CHECKING
+
 from lambdaforge.diagnostics.models import (
     ErrorCategory,
     ErrorDiagnostic,
@@ -8,12 +10,29 @@ from lambdaforge.diagnostics.models import (
     diagnostic,
 )
 from lambdaforge.diagnostics.rendering import DiagnosticRenderer
-from lambdaforge.diagnostics.service import (
-    DiagnosticClassifier,
-    DiagnosticContext,
-    DiagnosticRecorder,
-    job_failure_diagnostic,
-    work_failure_diagnostic,
+from lambdaforge.LazyExports import LazyExports
+
+if TYPE_CHECKING:
+    from lambdaforge.diagnostics.service import (
+        DiagnosticClassifier,
+        DiagnosticContext,
+        DiagnosticRecorder,
+        job_failure_diagnostic,
+        work_failure_diagnostic,
+    )
+
+LazyExports.install(
+    __name__,
+    {
+        name: ("lambdaforge.diagnostics.service", name)
+        for name in (
+            "DiagnosticClassifier",
+            "DiagnosticContext",
+            "DiagnosticRecorder",
+            "job_failure_diagnostic",
+            "work_failure_diagnostic",
+        )
+    },
 )
 
 __all__ = [

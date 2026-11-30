@@ -19,6 +19,7 @@ from lambdaforge.controlplane.EnvironmentPublication import (
     PUBLICATION_CONTRACT,
     EnvironmentPublication,
 )
+from lambdaforge.controlplane.EnvironmentVerification import probe_diagnostic, run_verification
 from lambdaforge.controlplane.ExecutionBundle import ExecutionBundle
 from lambdaforge.controlplane.NativeEnvironment import (
     NativeEnvironmentError,
@@ -172,11 +173,12 @@ class ManagedEnvironmentProvider(EnvironmentProvider):
                     trust,
                     library_policy=library_policy,
                     library_evidence=library_evidence,
+                    phase="reusable-code-layer",
                 )
                 if checked.returncode:
                     raise RuntimeError(
                         f"Immutable code layer failed verification; preserved {target}: "
-                        f"{checked.stderr}"
+                        f"{probe_diagnostic('reusable code layer', checked)}"
                     )
                 self._activate(profile, transport, str(python))
                 return PreparedEnvironment(
@@ -247,9 +249,12 @@ pathlib.Path(site,'lambdaforge-dependencies.pth').write_text(sysconfig.get_path(
                     trust,
                     library_policy=library_policy,
                     library_evidence=library_evidence,
+                    phase="code-layer",
                 )
                 if checked.returncode:
-                    raise RuntimeError(f"Code-layer verification failed: {checked.stderr}")
+                    raise RuntimeError(
+                        f"Code-layer verification failed: {probe_diagnostic('code layer', checked)}"
+                    )
                 raw_native = policy.get("native_environment")
                 native_tools: list[object] = []
                 if isinstance(raw_native, Mapping):
@@ -299,9 +304,13 @@ for executable in (base/'bin').iterdir():
                     trust,
                     library_policy=library_policy,
                     library_evidence=library_evidence,
+                    phase="final-code-layer",
                 )
                 if checked.returncode:
-                    raise RuntimeError(f"Final code-layer verification failed: {checked.stderr}")
+                    raise RuntimeError(
+                        "Final code-layer verification failed: "
+                        f"{probe_diagnostic('final code layer', checked)}"
+                    )
                 EnvironmentPublication.seal(transport, profile.python, target, payload)
             self._activate(profile, transport, str(python))
             return PreparedEnvironment(
@@ -501,9 +510,10 @@ print(json.dumps(payload))
             error_type = NativeEnvironmentError if native is not None else RuntimeError
             raise error_type(
                 f"Cached managed environment {bundle.environment_id} failed verification: "
-                f"{verified.stderr.strip() or verified.stdout.strip()}. "
+                f"{probe_diagnostic('cached environment', verified)}. "
                 "The prefix was preserved because other Jobs may reference it. "
-                "Inspect the environment and preview `lf clean` before removing an unused cache."
+                "Transport/protocol failures do not prove corruption: repair observation first. "
+                "Never remove an environment merely to bypass a failed verification."
             )
         created_root = transport.run(("mkdir", "-p", str(environment_root)))
         if created_root.returncode:
@@ -660,7 +670,8 @@ print(json.dumps(payload))
         )
         if verified.returncode:
             raise RuntimeError(
-                f"Managed environment verification failed: {verified.stderr.strip()}"
+                "Managed environment verification failed: "
+                f"{probe_diagnostic('managed environment', verified)}"
             )
         native_tools: list[object] = []
         if native is not None:
@@ -734,9 +745,12 @@ print(json.dumps(payload))
         framework_check: bool = True,
         library_policy: NativeLibraryPolicy | None = None,
         library_evidence: dict[str, Any] | None = None,
+        phase: str = "managed-environment",
     ) -> CommandResult:
         """Verify runtime/grants and both import orders against actual native library origins."""
-        require_cuda = bool(plan and plan.require_cuda)
+        require_cuda = bool(
+            plan and plan.require_cuda and profile.pytorch.require_cuda is not False
+        )
         expected_torch = plan.version if plan is not None else None
         code = (
             "import lambdaforge,ssl,sys,torch\n"
@@ -745,12 +759,18 @@ print(json.dumps(payload))
                 if framework_check
                 else ""
             )
-            + f"assert {expected_torch!r} is None or torch.__version__ == {expected_torch!r}\n"
-            "assert ssl.create_default_context().get_ca_certs(), 'no trusted TLS CAs'\n"
+            + (
+                f"assert torch.__version__ == {expected_torch!r}, 'Torch version mismatch'\n"
+                if expected_torch is not None
+                else ""
+            )
+            + "assert ssl.create_default_context().get_ca_certs(), 'no trusted TLS CAs'\n"
             f"required={require_cuda!r}\n"
-            "available=torch.cuda.is_available()\n"
-            "if required and not available: sys.exit(3)\n"
-            "if available:\n"
+            "available=torch.cuda.is_available() if required else False\n"
+            "if required and not available:\n"
+            " sys.stderr.write('GPU verification: CUDA unavailable within provider grant\\n')\n"
+            " sys.exit(3)\n"
+            "if required and available:\n"
             " for device in range(torch.cuda.device_count()):\n"
             "  with torch.cuda.device(device):\n"
             "   probe=torch.ones(1, device='cuda').mul_(2)\n"
@@ -769,7 +789,16 @@ print(json.dumps(payload))
             "-c",
             code,
         )
-        verified = transport.run(profile.gpu_access.wrap(command) if require_cuda else command)
+        verified = run_verification(
+            transport,
+            profile.gpu_access.wrap(command) if require_cuda else command,
+            phase
+            + (
+                ": runtime/native libraries (Torch then SciPy)"
+                if library_policy
+                else ": runtime/grants"
+            ),
+        )
         if verified.returncode:
             if library_policy:
                 return CommandResult(
@@ -783,7 +812,18 @@ print(json.dumps(payload))
             try:
                 first = library_policy.read_report(verified.stdout)
             except ValueError as error:
-                return CommandResult(1, stderr=str(error))
+                return CommandResult(
+                    1,
+                    verified.stdout,
+                    probe_diagnostic(
+                        "native library attestation (Torch then SciPy)",
+                        CommandResult(
+                            verified.returncode,
+                            verified.stdout,
+                            f"Attestation rejected after process exit: {error}\n{verified.stderr}",
+                        ),
+                    ),
+                )
             reverse = (
                 *(() if trust is None else trust.prefix()),
                 *library_policy.launch_prefix(profile.python),
@@ -791,7 +831,11 @@ print(json.dumps(payload))
                 "-c",
                 library_policy.probe_code(scipy_first=True),
             )
-            second = transport.run(profile.gpu_access.wrap(reverse) if require_cuda else reverse)
+            second = run_verification(
+                transport,
+                profile.gpu_access.wrap(reverse) if require_cuda else reverse,
+                phase + ": native libraries (SciPy then Torch)",
+            )
             if second.returncode:
                 return CommandResult(
                     second.returncode,
@@ -802,7 +846,18 @@ print(json.dumps(payload))
             try:
                 second_report = library_policy.read_report(second.stdout)
             except ValueError as error:
-                return CommandResult(1, stderr=str(error))
+                return CommandResult(
+                    1,
+                    second.stdout,
+                    probe_diagnostic(
+                        "native library attestation (SciPy then Torch)",
+                        CommandResult(
+                            second.returncode,
+                            second.stdout,
+                            f"Attestation rejected after process exit: {error}\n{second.stderr}",
+                        ),
+                    ),
+                )
             if library_evidence is not None:
                 library_evidence.update(torch_first=first, scipy_first=second_report)
         if native is None:
@@ -866,8 +921,10 @@ if expected is not None:
         transport: Transport,
         native: NativeEnvironmentPlan,
         temporary: PurePosixPath,
-        remote_bundle: PurePosixPath,
+        remote_bundle: PurePosixPath | None,
         trust: TlsTrust | None,
+        *,
+        native_source: PurePosixPath | None = None,
     ) -> CommandResult:
         """Create the one final prefix from an exact native plan, never through activation."""
         assert profile.storage is not None
@@ -899,13 +956,11 @@ if expected is not None:
             native.platform,
         ]
         if native.offline:
-            command.extend(
-                (
-                    "--offline",
-                    "--file",
-                    str(remote_bundle / "native" / native.specification_name),
-                )
-            )
+            if native_source is None:
+                if remote_bundle is None:
+                    raise ValueError("Offline native creation requires a staged explicit lock.")
+                native_source = remote_bundle / "native" / native.specification_name
+            command.extend(("--offline", "--file", str(native_source)))
         else:
             command.append("--override-channels")
             for channel in native.channels:
@@ -921,6 +976,8 @@ if expected is not None:
         prefix: PurePosixPath,
         native: NativeEnvironmentPlan,
         trust: TlsTrust | None,
+        *,
+        metadata_python: str | None = None,
     ) -> CommandResult:
         """Compare regular conda-meta records with the identity-bearing solve."""
         assert profile.storage is not None
@@ -947,38 +1004,60 @@ if expected is not None:
             "import json,sys\n"
             "from pathlib import Path\n"
             "records=[]\n"
+            "path=Path(sys.argv[1])\n"
             "try:\n"
             " for path in sorted(Path(sys.argv[1]).glob('*.json')):\n"
+            "  if path.is_symlink() or not path.is_file():\n"
+            "   raise ValueError(f'Unsafe metadata: {path.name}')\n"
             "  item=json.loads(path.read_text(encoding='utf-8'))\n"
             "  if not isinstance(item,dict): raise TypeError(f'{path.name} is not an object')\n"
-            "  records.append(item)\n"
-            "except Exception as error:\n"
-            " print(f'{type(error).__name__}: {error}',file=sys.stderr)\n"
+            "  fields=('name','version','build','build_string','channel','base_url','subdir')\n"
+            "  records.append({key:item[key] for key in fields if key in item})\n"
+            "except (OSError,ValueError,TypeError) as error:\n"
+            " print(f'Malformed/unreadable installed Conda metadata {path.name}: '\n"
+            "       f'{type(error).__name__}: {error}',file=sys.stderr)\n"
             " raise SystemExit(2)\n"
             "print(json.dumps(records,sort_keys=True))\n"
         )
-        metadata = transport.run(
+        metadata = run_verification(
+            transport,
             (
                 *profile.command_prefix,
-                *NativeLibraryPolicy(str(prefix)).launch_prefix(profile.python),
-                str(prefix / "bin" / "python"),
+                *(
+                    (
+                        *NativeLibraryPolicy(str(prefix)).launch_prefix(profile.python),
+                        str(prefix / "bin" / "python"),
+                    )
+                    if metadata_python is None
+                    else (metadata_python,)
+                ),
+                "-I",
                 "-c",
                 metadata_code,
                 str(prefix / "conda-meta"),
-            )
+            ),
+            "installed Conda metadata projection",
         )
         if metadata.returncode:
-            detail = (metadata.stderr or metadata.stdout).strip().splitlines()
             return CommandResult(
-                1,
-                stderr=(
-                    "Installed Conda metadata could not be read"
-                    + (f": {detail[-1][:300]}" if detail else ".")
-                ),
+                metadata.returncode,
+                metadata.stdout,
+                "Installed Conda metadata could not be read: " + metadata.stderr,
             )
         try:
             raw_list = json.loads(listed.stdout)
             raw_metadata = json.loads(metadata.stdout)
+        except json.JSONDecodeError as error:
+            return CommandResult(
+                1,
+                stderr=(
+                    "Invalid native inventory response (transport/protocol observation): "
+                    f"{error.msg} at character {error.pos}. This does not prove malformed "
+                    "installed Conda files or package mismatch; preserve the prefix and "
+                    "inspect transport capture."
+                ),
+            )
+        try:
             if not isinstance(raw_list, list) or not isinstance(raw_metadata, list):
                 raise TypeError("inventory responses must be arrays")
             listed_by_package: dict[tuple[str, str, str], Mapping[str, object]] = {}
@@ -1088,6 +1167,8 @@ if expected is not None:
         transport: Transport,
         python: str,
         native: NativeEnvironmentPlan,
+        *,
+        isolated_prefix: PurePosixPath | None = None,
     ) -> CommandResult:
         """Verify tools with bounded, tool-specific version policies on every preparation."""
         if not native.required_executables:
@@ -1095,19 +1176,27 @@ if expected is not None:
         code = (
             "import json,os,re,shlex,subprocess,sys\n"
             "from pathlib import Path\n"
-            "prefix=Path(sys.executable).parent.parent\n"
+            "prefix=Path(sys.argv[2]) if len(sys.argv)>2 else Path(sys.executable).parent.parent\n"
             "records=[]\n"
             "metadata=[]\n"
             "for item in sorted((prefix/'conda-meta').glob('*.json')):\n"
             " try: metadata.append(json.loads(item.read_text()))\n"
             " except Exception: pass\n"
             "for name in json.loads(sys.argv[1]):\n"
-            " path=(prefix/'bin'/name).resolve()\n"
+            " entry=prefix/'bin'/name; path=entry.resolve()\n"
             " if not path.is_file() or not os.access(path,os.X_OK):\n"
             "  kind='tool-absent' if not path.is_file() else 'launcher-not-executable'\n"
             "  raise SystemExit(f'missing executable: {name}; diagnostic={kind}')\n"
-            " relative=path.relative_to(prefix).as_posix()\n"
-            " owner=next((item for item in metadata if relative in item.get('files',[])),None)\n"
+            " try: relative=path.relative_to(prefix).as_posix()\n"
+            " except ValueError: raise SystemExit(f'executable escaped its Conda prefix: {name}')\n"
+            " if len(sys.argv)>2:\n"
+            "  named=entry.relative_to(prefix).as_posix()\n"
+            "  owners=[item for item in metadata if named in item.get('files',[])]\n"
+            "  if not owners:\n"
+            "   owners=[item for item in metadata if relative in item.get('files',[])]\n"
+            "  owner=owners[0] if len(owners)==1 else None\n"
+            " else:\n"
+            "  owner=next((item for item in metadata if relative in item.get('files',[])),None)\n"
             " if owner is None: raise SystemExit(f'no Conda package owns executable: {name}')\n"
             " missing_interpreter=None\n"
             " with path.open('rb') as handle: header=handle.read(8192)\n"
@@ -1122,6 +1211,13 @@ if expected is not None:
             "  for match in re.finditer(pattern,'\\n'.join(text.splitlines()[:4])):\n"
             "   candidate=next(value for value in match.groups() if value)\n"
             "   if not Path(candidate).is_file(): missing_interpreter=candidate\n"
+            " if len(sys.argv)>2:\n"
+            "  if missing_interpreter:\n"
+            "   raise SystemExit('missing-interpreter: '+missing_interpreter)\n"
+            "  records.append({'name':name,'path':str(entry),'package':owner['name'],\n"
+            "                  'package_version':owner['version'],\n"
+            "                  'verification':'owned-executable'})\n"
+            "  continue\n"
             " version=None\n"
             " probes=[]\n"
             " for args in (['--version'],['version']):\n"
@@ -1175,14 +1271,20 @@ if expected is not None:
             "'subdir':owner.get('subdir'),'probe':probe})\n"
             "print(json.dumps(records,sort_keys=True))\n"
         )
-        selected = NativeLibraryPolicy(str(PurePosixPath(python).parent.parent))
+        launcher = (
+            ()
+            if isolated_prefix is not None
+            else NativeLibraryPolicy(str(PurePosixPath(python).parent.parent)).launch_prefix(python)
+        )
         return transport.run(
             (
-                *selected.launch_prefix(python),
+                *launcher,
                 python,
+                *(("-I",) if isolated_prefix is not None else ()),
                 "-c",
                 code,
                 json.dumps(native.required_executables),
+                *((str(isolated_prefix),) if isolated_prefix is not None else ()),
             )
         )
 

@@ -19,6 +19,7 @@ if TYPE_CHECKING:
         WorkTrial,
     )
     from lambdaforge.work.outputs import OutputCollection
+    from lambdaforge.work.RecoveryAllocationGuard import RecoveryAllocationGuard
     from lambdaforge.work.runtime import MetricCollection, ProgressReporter, WorkRuntime
     from lambdaforge.work.tools import ToolService
 
@@ -38,6 +39,8 @@ class Work:
 
     # Declarative defaults resolved before execution. Never consulted by HPO.
     analysis_profile: ClassVar[Mapping[str, Any]] = {}
+    # Explicit author contract, consumed only by native single-Work recovery.
+    recovery_allocation_guards: ClassVar[Mapping[str, RecoveryAllocationGuard]] = {}
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)

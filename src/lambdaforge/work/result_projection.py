@@ -11,7 +11,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
+import stat
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -144,6 +146,84 @@ def log_tail(path: Path, *, lines: int = 200) -> str:
         )
 
 
+def dependency_runs(
+    result: Mapping[str, Any], run_id: str | None = None, attempt: int | None = None
+) -> list[Mapping[str, Any]]:
+    latest: dict[str, Mapping[str, Any]] = {}
+    for row in result.get("runs", ()):
+        identifier = row["run_id"]
+        number = row["attempt_number"]
+        if (run_id is not None and identifier != run_id) or (
+            attempt is not None and number != attempt
+        ):
+            continue
+        old = latest.get(identifier)
+        if old is not None and number == old["attempt_number"] and row != old:
+            raise ValueError("Historical Run has conflicting Attempt records.")
+        if old is None or number >= old["attempt_number"]:
+            latest[identifier] = row
+    return list(latest.values())
+
+
+def dependency_artifacts(
+    root: Path,
+    rows: list[Mapping[str, Any]] | tuple[Mapping[str, Any], ...],
+    names: list[str] | tuple[str, ...],
+) -> list[dict[str, Any]]:
+    """Check only selected paths/permissions; never read artifact bytes during planning."""
+    found = []
+    registered = set()
+    if not rows:
+        raise KeyError("No matching historical Run/Attempt; inspect the producer's result.")
+    for row in rows:
+        for name in names:
+            matches = [item for item in row.get("artifacts", ()) if item["name"] == name]
+            if not matches:
+                continue  # Failed/pruned Runs may have no record for this name.
+            if len(matches) != 1:
+                raise ValueError(f"Producer {row['run_id']} registered artifact {name!r} twice.")
+            item = matches[0]
+            path = owned(attempt_path(root, row), item["path"])
+            try:
+                entry = path.lstat()
+            except FileNotFoundError as exc:
+                raise FileNotFoundError(
+                    f"Producer {row['run_id']} artifact {name!r} is missing from its Attempt. "
+                    "Restore the exact bytes or choose another Execution explicitly."
+                ) from exc
+            directory = stat.S_ISDIR(entry.st_mode)
+            if not (directory or stat.S_ISREG(entry.st_mode)) or not os.access(
+                path, os.R_OK | (os.X_OK if directory else 0)
+            ):
+                raise PermissionError(
+                    f"Cannot read registered artifact {name!r} from {row['run_id']}."
+                )
+            if not directory and entry.st_size != item["size_bytes"]:
+                raise ValueError(
+                    f"Producer {row['run_id']} artifact {name!r} size differs from its receipt. "
+                    "Restore the exact registered bytes before submitting."
+                )
+            found.append(
+                {
+                    "execution_id": row["execution_id"],
+                    "run_id": row["run_id"],
+                    "attempt": row["attempt_number"],
+                    "attempt_id": row["attempt_id"],
+                    "name": name,
+                    "sha256": item["sha256"],
+                    "size_bytes": item["size_bytes"],
+                }
+            )
+            registered.add(name)
+    missing = sorted(set(names) - registered)
+    if missing:
+        raise KeyError(
+            f"No matching historical Run registered: {', '.join(missing)}. "
+            "Inspect registered outputs with lf results show or select an exact Run/Attempt."
+        )
+    return found
+
+
 def projection(
     root: Path,
     result: Mapping[str, Any],
@@ -153,11 +233,22 @@ def projection(
     attempt: int | None = None,
     tail: int = 200,
     points: int = 200,
+    dependency_names: tuple[str, ...] = (),
+    dependency_check: bool = False,
 ) -> dict[str, Any]:
     """Project one Execution or one exact Attempt; no consumer imports, refits or mutations."""
     if root.resolve() != root or not root.is_dir():
         raise ValueError("Work projection requires an owned non-symbolic Execution.")
-    if view not in {"overview", "attempt", "metrics", "logs", "outputs", "provenance", "html"}:
+    if view not in {
+        "overview",
+        "attempt",
+        "metrics",
+        "logs",
+        "outputs",
+        "provenance",
+        "html",
+        "dependency",
+    }:
         raise ValueError("Unknown Work result view.")
     origin = read_mapping(owned(root, "execution.json"))
     revision_path = owned(root, "current-code.json")
@@ -170,6 +261,37 @@ def projection(
     if not isinstance(rows, list | tuple) or any(not isinstance(row, Mapping) for row in rows):
         raise ValueError("Invalid Work Run records.")
     configuration = read_mapping(owned(root, "configuration.json"))
+    if view == "dependency":
+        if result.get("status") not in {
+            "succeeded",
+            "failed",
+            "completed_with_failures",
+            "cancelled",
+            "interrupted",
+            "pruned",
+        }:
+            raise ValueError("Historical dependencies require a finalized Execution.")
+        dependency_rows = dependency_runs(result, run_id, attempt) if dependency_check else []
+        if dependency_check and run_id is not None and not dependency_rows:
+            raise ValueError(f"Historical Run {run_id!r} has no matching persisted Attempt.")
+        raw = json.dumps(
+            {"result": result, "configuration": configuration},
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        ).encode("utf-8")
+        return {
+            "execution_id": result["execution_id"],
+            "name": result.get("name"),
+            "status": result["status"],
+            "created_at_utc": origin.get("created_at_utc"),
+            "directory": str(root),
+            "evidence_id": "sha256:" + hashlib.sha256(raw).hexdigest(),
+            "artifacts": dependency_artifacts(root, dependency_rows, dependency_names)
+            if dependency_check and dependency_names
+            else [],
+        }
     header: dict[str, Any] = {
         "work_result_view_version": 1,
         "name": result.get("name"),

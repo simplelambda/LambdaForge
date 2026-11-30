@@ -63,17 +63,24 @@ def restore_seed_context(config: WorkConfig, manifest: Mapping[str, Any]) -> Wor
         # the historical fingerprint; inputs still resolve against the selected source.
         level = config.levels[0]
         name = manifest["resolved_configuration"]["levels"][0][0]["name"]
-        return replace(
+        restored = replace(
             config,
             name=manifest["name"],
             levels=(replace(level, runs=(replace(level.runs[0], name=name),)),),
         )
+        from lambdaforge.work.RecoveryAllocationGuard import operational_recovery_plan
+
+        return replace(restored, operational_recovery=operational_recovery_plan(restored, manifest))
     design = manifest["study_designs"][0]
     seed_source = design.get("seed_source")
     if not isinstance(seed_source, Mapping) or not isinstance(seed_source.get("namespace"), str):
         raise ValueError("Persisted Study seed context is missing or corrupt; recovery refused.")
+    authored = config.raw
+    if "name" not in authored and isinstance(manifest.get("name"), str):
+        # A renamed/staged YAML is not a different Study display namespace.
+        authored = {**authored, "name": manifest["name"]}
     restored = WorkConfig.from_mapping(
-        config.raw, source=config.source, seed_namespace=seed_source["namespace"]
+        authored, source=config.source, seed_namespace=seed_source["namespace"]
     )
     current = restored.levels[0].runs[0].study_design
     if current is None or current.to_dict()["seed_source"] != dict(seed_source):
@@ -81,7 +88,82 @@ def restore_seed_context(config: WorkConfig, manifest: Mapping[str, Any]) -> Wor
             "Study recovery requires unchanged configuration, inputs and seed policy. "
             "The authored seeds/replicates or persisted seed coordinates differ."
         )
-    return replace(restored, recovery_file_bindings=bindings)
+    from lambdaforge.work.RecoveryConcurrency import inherit_concurrency, recovery_control_plan
+
+    restored = inherit_concurrency(replace(restored, recovery_file_bindings=bindings), manifest)
+    return replace(restored, operational_recovery=recovery_control_plan(restored, manifest))
+
+
+def recovery_concurrency_history(path: Path, manifest: Mapping[str, Any]) -> dict[str, Any]:
+    """Metadata-only validation; also shipped to historical remote runtimes for preview."""
+    designs = manifest.get("study_designs", [])
+    if len(designs) != 1 or designs[0].get("type") not in {"sweep", "repeated", "adaptive"}:
+        return {}
+    levels = manifest.get("resolved_configuration", {}).get("levels", [])
+    if len(levels) != 1 or len(levels[0]) != 1:
+        raise ValueError("Missing original resolved Study policy; recovery refused.")
+    origin = levels[0][0].get("execution")
+    if not isinstance(origin, Mapping):
+        raise ValueError("Missing original resolved Study execution policy.")
+    latest = dict(origin)
+    history = path / "recovery-history.jsonl"
+    if history.is_symlink() or history.resolve() != history:
+        raise ValueError("Unsafe recovery concurrency history.")
+    if not history.exists():
+        return {}
+    found = False
+    with history.open(encoding="utf-8") as stream:
+        for line in stream:
+            try:
+                entry = json.loads(line)
+            except ValueError as error:
+                raise ValueError("Corrupt recovery history; cannot inherit concurrency.") from error
+            if not isinstance(entry, Mapping):
+                raise ValueError("Corrupt recovery history entry.")
+            plan = entry.get("operational_recovery", {})
+            if not plan:
+                continue
+            if (
+                not isinstance(plan, Mapping)
+                or plan.get("contract") != "study-concurrency-v1"
+                or entry.get("operational_changes_approved") is not True
+                or plan.get("original_execution") != origin
+            ):
+                raise ValueError("Corrupt/unapproved Study concurrency recovery history.")
+            effective = plan.get("effective_execution")
+            changes = plan.get("changes")
+            if (
+                not isinstance(effective, Mapping)
+                or not isinstance(changes, Mapping)
+                or not changes
+            ):
+                raise ValueError("Missing effective Study concurrency history.")
+            if set(effective) != set(origin) or any(
+                value != origin[name]
+                for name, value in effective.items()
+                if name not in {"max_parallel", "runs_per_gpu"}
+            ):
+                raise ValueError(
+                    "Recovery concurrency history changed scientific budgets/retry policy."
+                )
+            for name in ("max_parallel", "runs_per_gpu"):
+                value = effective.get(name)
+                if value != "auto" and (type(value) is not int or value < 1):
+                    raise ValueError("Corrupt effective concurrency ceiling in recovery history.")
+                if value != latest[name] or value != origin[name]:
+                    change = changes.get("execution." + name)
+                    if (
+                        not isinstance(change, Mapping)
+                        or change.get("original") != origin[name]
+                        or change.get("effective") != value
+                        or change.get("previous_effective") != latest[name]
+                    ):
+                        raise ValueError("Inconsistent recovery concurrency change history.")
+            if set(changes) - {"execution.max_parallel", "execution.runs_per_gpu"}:
+                raise ValueError("Unrecognized operational concurrency override in history.")
+            latest = dict(effective)
+            found = True
+    return latest if found else {}
 
 
 def validate_recovery_configuration(config: WorkConfig, manifest: Mapping[str, Any]) -> str:
@@ -91,7 +173,12 @@ def validate_recovery_configuration(config: WorkConfig, manifest: Mapping[str, A
     normalized design/objective/budgets and product contracts remain authoritative. The origin
     code identity deliberately holds code constant here; acknowledging code is a separate check.
     """
+    from lambdaforge.work.RecoveryConcurrency import recovery_control_plan
     from lambdaforge.work.runner import WorkRunner
+
+    expected_controls = recovery_control_plan(config, manifest)
+    if dict(config.operational_recovery) != expected_controls:
+        raise ValueError("Operational recovery plan differs from the declared, reviewed controls.")
 
     origin = manifest.get("code_identity")
     if not isinstance(origin, Mapping) or not manifest.get("scientific_fingerprint"):
@@ -100,9 +187,22 @@ def validate_recovery_configuration(config: WorkConfig, manifest: Mapping[str, A
         )
     identity = WorkRunner._study_identity(config, code_identity=origin)
     if identity != manifest["scientific_fingerprint"]:
+        old_parameters = manifest.get("recovery_parameters", {})
+        selected = config.raw.get("with") or {}
+        fields = sorted(
+            "with." + str(key)
+            for key in set(old_parameters) | set(selected)
+            if old_parameters.get(key) != selected.get(key)
+        )
         raise ValueError(
-            "Study recovery requires unchanged configuration, inputs and seed policy. "
-            "The selected YAML changes scientific identity or its exact inputs cannot be matched."
+            (
+                "Single Work recovery requires unchanged scientific arguments, inputs and policy. "
+                "Only explicitly declared allocation guards may increase. "
+                if single_execution(manifest)
+                else "Study recovery requires unchanged configuration, inputs and seed policy. "
+            )
+            + "The selected YAML changes scientific identity or its exact inputs cannot be matched."
+            + (" Changed scientific argument(s): " + ", ".join(fields) + "." if fields else "")
         )
     if config.raw.get("products") != manifest.get("expected_products"):
         raise ValueError("Study recovery requires unchanged product publication contracts.")
@@ -336,6 +436,10 @@ def validate_execution(
     from lambdaforge.work.staged_input_identity import original_file_bindings
 
     manifest = {**manifest, "recovery_file_bindings": original_file_bindings(path)}
+    if single_execution(manifest) or len(manifest.get("study_designs", [])) == 1:
+        manifest["recovery_parameters"] = read_owned_json(path / "configuration.json").get(
+            "with", {}
+        )
     if manifest.get("execution_id") != path.name or not path.name.startswith("execution-"):
         raise ValueError("Recovery execution identity does not match its owned directory.")
     if manifest.get("ownership", {}).get("execution_dir") != "owned":
@@ -343,6 +447,37 @@ def validate_execution(
     history = path / "recovery-history.jsonl"
     if history.is_symlink() or history.resolve() != history:
         raise ValueError("Recovery history is outside its owned execution.")
+    if single_execution(manifest):
+        floors: dict[str, int] = {}
+        if history.is_file():
+            with history.open(encoding="utf-8") as stream:
+                for line in stream:
+                    entry = json.loads(line)
+                    controls = entry.get("operational_recovery", {})
+                    if not controls:
+                        continue
+                    if (
+                        not isinstance(controls, Mapping)
+                        or controls.get("contract") != "single-allocation-guard-v1"
+                        or entry.get("operational_changes_approved") is not True
+                        or not isinstance(controls.get("changes"), Mapping)
+                    ):
+                        raise ValueError("Missing/corrupt allocation guard approval history.")
+                    for name, change in controls["changes"].items():
+                        if not isinstance(change, Mapping):
+                            raise ValueError("Corrupt allocation guard change history.")
+                        before = manifest["recovery_parameters"].get(name)
+                        after = change.get("effective")
+                        if (
+                            type(before) is not int
+                            or type(after) is not int
+                            or change.get("original") != before
+                            or after < floors.get(name, before)
+                        ):
+                            raise ValueError("Inconsistent allocation guard recovery history.")
+                        floors[name] = after
+        manifest["operational_guard_floor"] = floors
+    manifest["operational_execution"] = recovery_concurrency_history(path, manifest)
     designs = manifest.get("study_designs", [])
     if single_execution(manifest) or sequential_execution(manifest):
         lock_path = path / ".controller.lock"
@@ -734,6 +869,8 @@ def fixed_recovery_preview(
         "execution_dir": str(path),
         "execution_id": path.name,
         "reuse_runs": sum(row["action"] == "reuse" for row in rows),
+        "operational_guard_floor": manifest.get("operational_guard_floor", {}),
+        "operational_execution": manifest.get("operational_execution", {}),
         "preserved_completed_runs": sum(row["action"] == "reuse" for row in rows),
         "retry_runs": sum(row["action"] == "retry" for row in rows),
         "pending_runs": sum(row["action"] == "pending" for row in rows),

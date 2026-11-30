@@ -20,6 +20,8 @@ if TYPE_CHECKING:
         recovery_dependency_preview,
         repair_recovery_dependencies,
     )
+    from lambdaforge.work.RecoveryAllocationGuard import RecoveryAllocationGuard
+    from lambdaforge.work.ResultInput import ResultInput, ResultRequirement
     from lambdaforge.work.ResultStore import ResultStore
     from lambdaforge.work.runner import WorkExecutionPlan, WorkExecutionResult, WorkRunner
     from lambdaforge.work.tools import Tool, ToolExecutionError, ToolResult, ToolService
@@ -46,6 +48,7 @@ LazyExports.install(
                 "WorkTrial",
             ),
             "ResultStore": ("ResultStore",),
+            "RecoveryAllocationGuard": ("RecoveryAllocationGuard",),
             "ResultInput": ("ResultInput", "ResultRequirement"),
             "runner": ("WorkExecutionPlan", "WorkExecutionResult", "WorkRunner"),
             "tools": ("Tool", "ToolExecutionError", "ToolResult", "ToolService"),
@@ -57,6 +60,7 @@ LazyExports.install(
 
 __all__ = [
     "Work",
+    "RecoveryAllocationGuard",
     "WorkArtifact",
     "WorkConfig",
     "WorkConfiguration",

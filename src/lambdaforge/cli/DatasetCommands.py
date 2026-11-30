@@ -87,6 +87,9 @@ class DatasetCommands:
                 arguments.dataset,
                 cluster=arguments.on,
                 partitions=partitions,
+                query=getattr(arguments,"query",""),
+                filters=json.loads(arguments.filters) if getattr(arguments,"filters",None) else None,
+                facets=getattr(arguments,"facets",False),
                 offset=arguments.offset,
                 limit=arguments.limit,
             )

@@ -1,0 +1,7 @@
+name: grouped-cross-validation
+run: examples.cross_validation.GroupedCV
+with:
+  catalog: {file: cv-members.jsonl}
+  n_splits: 3
+  split_seed: 42
+resources: {cpu: 1}

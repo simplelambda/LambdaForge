@@ -63,6 +63,15 @@ def test_classical_estimators_capabilities_and_fit_predict(algorithm):
             model.predict_proba(x)
 
 
+def test_classical_tree_accepts_multilabel_and_explicit_weights():
+    pytest.importorskip("sklearn")
+    x = [[0.], [0.], [1.], [1.]]
+    y = [[0, 1], [1, 1], [0, 0], [1, 0]]
+    model = SklearnEstimator("decision_tree_classifier").fit(x, y, sample_weight=[1, 3, 3, 1])
+    assert model.capabilities["multioutput"] and model.capabilities["fit_sample_weight"]
+    assert model.predict([[0.], [1.]]).tolist() == [[1, 1], [0, 0]]
+
+
 def test_estimator_missing_persistence_is_explicit(tmp_path):
     import importlib.util
 

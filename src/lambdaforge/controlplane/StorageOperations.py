@@ -4,18 +4,62 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from lambdaforge.runtime.CrossProcessFileLock import CrossProcessFileLock
 
 
+def _gpu_reconciler() -> Callable[..., dict[str, Any]]:
+    from lambdaforge.runtime.SharedGPUAdmission import reconcile_gpu_commitments
+
+    return reconcile_gpu_commitments
+
+
+def _run_gpu_reconciliation(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return _gpu_reconciler()(*args, **kwargs)
+
+
 class StorageOperations:
     """Operate only below exact configured internal roots."""
+
+    DELETE_READER_CONTRACT = "storage-delete-reader-v1"
+
+    @classmethod
+    def _probe_delete_reader(cls) -> int:
+        """Load the actual deletion dependencies without inspecting any workspace."""
+        import psutil
+
+        from lambdaforge.controlplane.ExecutionQueue import ExecutionQueue
+        from lambdaforge.controlplane.ProcessIdentity import ProcessIdentity
+        from lambdaforge.controlplane.ProcessSupervisor import ProcessSupervisor
+
+        contracts = (
+            CrossProcessFileLock.acquire,
+            ExecutionQueue.for_storage,
+            ProcessIdentity.storage_status,
+            ProcessSupervisor.observe,
+            ProcessSupervisor._marker_scope,
+            ProcessSupervisor._host_boot_time,
+            psutil.Process,
+            psutil.process_iter,
+            _gpu_reconciler(),
+        )
+        if not (
+            all(map(callable, contracts))
+            and (
+                callable(getattr(ProcessSupervisor, "detached_owner_evidence", None))
+                or callable(getattr(ProcessSupervisor, "detached_owner_absent", None))
+            )
+        ):
+            raise RuntimeError("The remote Python lacks the native storage ownership contracts.")
+        print(json.dumps({"contract": cls.DELETE_READER_CONTRACT}))
+        return 0
 
     @classmethod
     def status(cls, descriptor: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
@@ -250,6 +294,10 @@ class StorageOperations:
         ):
             raise ValueError("Invalid LambdaForge job id.")
         root = cls._roots(descriptor)["job_workspaces"].resolve()
+        if job_id in cls.result_source_jobs(root):
+            raise ValueError(
+                "Job evidence is retained by a historical input consumer on this host."
+            )
         from lambdaforge.controlplane.ExecutionQueue import ExecutionQueue
 
         for queue in ExecutionQueue.for_storage(cls._roots(descriptor)["state"], root):
@@ -258,6 +306,13 @@ class StorageOperations:
         target = (root / job_id).resolve(strict=False)
         if target.parent != root or target.name != job_id:
             raise RuntimeError("Job cleanup target escaped the configured job root.")
+        state_path = target / "state.json"
+        if state_path.exists() or state_path.is_symlink():
+            state = cls._read_json(state_path)
+            if state is None or state.get("job_id", job_id) != job_id or state.get("state") not in {
+                "succeeded", "failed", "cancelled", "timeout", "planned"
+            }:
+                raise ValueError("Provider state is active, unreadable or not owned by this Job.")
         usage = cls._usage(target)
         candidate = {
             "category": "job_workspace",
@@ -265,16 +320,61 @@ class StorageOperations:
             **usage,
             "reason": "selected-work",
         }
+        gpu = None
+        if usage["exists"]:
+            gpu = _run_gpu_reconciliation(root, job_id=job_id)
+            if gpu["busy"] or any(row["action"] == "retain" for row in gpu["reservations"]):
+                reasons = ", ".join(sorted({
+                    row["reason"] for row in gpu["reservations"] if row["action"] == "retain"
+                }))
+                raise ValueError(
+                    f"Cannot delete {job_id}: GPU admission ownership is unresolved "
+                    f"({reasons or 'admission lock busy'}). The workspace is preserved; "
+                    f"review lf storage reconcile-gpu --job {job_id} on this cluster."
+                )
         if apply and usage["exists"]:
             if target.is_symlink() or not target.is_dir():
                 raise RuntimeError(f"Unsafe job workspace: {target}")
-            shutil.rmtree(target)
+            # A retry can be writing to the original Job even after the provider exits.
+            from contextlib import ExitStack
+
+            with ExitStack() as locks:
+                for execution in sorted(target.glob("work/.lambdaforge/runs/*/execution-*")):
+                    if execution.is_dir() and execution.resolve() == execution:
+                        try:
+                            locks.enter_context(
+                                CrossProcessFileLock(
+                                    execution / ".controller.lock", shared=False,
+                                    timeout_seconds=0.05, poll_interval_seconds=0.01,
+                                )
+                            )
+                        except TimeoutError as error:
+                            raise ValueError(
+                                "A live writer still owns this Job's Execution."
+                            ) from error
+                gpu = _run_gpu_reconciliation(root, job_id=job_id, apply=True)
+                if gpu["busy"] or any(row["action"] == "retain" for row in gpu["reservations"]):
+                    raise ValueError(
+                        f"GPU commitment ownership changed while deleting {job_id}; "
+                        "the workspace is preserved. Review GPU reconciliation again."
+                    )
+                shutil.rmtree(target)
         return {
             "candidates": [candidate] if usage["exists"] else [],
             "reclaimable_bytes": int(usage["bytes"]),
+            "reclaimed_bytes": int(usage["bytes"]) if apply else 0,
             "applied": apply,
+            "gpu_admission": gpu,
             "preserved": ["datasets", "shared caches", "other work", "cluster environment"],
         }
+
+    @classmethod
+    def reconcile_gpu(
+        cls, descriptor: Mapping[str, Any], *, job_id: str | None = None, apply: bool = False
+    ) -> dict[str, Any]:
+        return _run_gpu_reconciliation(
+            cls._roots(descriptor)["job_workspaces"], job_id=job_id, apply=apply
+        )
 
     @classmethod
     def compact_job(
@@ -287,11 +387,32 @@ class StorageOperations:
         lose their partial ``artifacts`` tree, while logs, result envelopes, metrics,
         provenance and checkpoints remain available to the Research Console and ``lf logs``.
         """
+        root = cls._roots(descriptor)["job_workspaces"].resolve()
+        return cls._compact_job(descriptor, root, job_id, cls.result_source_jobs(root), apply=apply)
+
+    @classmethod
+    def _compact_job(
+        cls,
+        descriptor: Mapping[str, Any],
+        root: Path,
+        job_id: str,
+        result_sources: set[str],
+        *,
+        apply: bool,
+    ) -> dict[str, Any]:
         if not job_id.startswith("job-") or any(
             character not in "abcdefghijklmnopqrstuvwxyz0123456789-" for character in job_id
         ):
             raise ValueError("Invalid LambdaForge job id.")
-        root = cls._roots(descriptor)["job_workspaces"].resolve()
+        if job_id in result_sources:
+            return {
+                "job_id": job_id,
+                "candidates": [],
+                "reclaimable_bytes": 0,
+                "reclaimed_bytes": 0,
+                "applied": False,
+                "blocked_reason": "retained-historical-input",
+            }
         job = (root / job_id).resolve(strict=False)
         if job.parent != root or job.name != job_id or job.is_symlink():
             raise RuntimeError("Job compaction target escaped the configured job root.")
@@ -469,6 +590,18 @@ class StorageOperations:
         """Plan from current host references; a build protects only its own categories."""
         roots = cls._roots(descriptor)
         cache = roots["environments"].parent
+        selections = descriptor.get("environment_ids", ())
+        if selections and (
+            not descriptor.get("environments_only")
+            or not isinstance(selections, (list, tuple))
+            or any(
+                not isinstance(v, str) or re.fullmatch(r"(?:env|deps)-[a-zA-Z0-9-]+", v) is None
+                for v in selections
+            )
+        ):
+            raise ValueError(
+                "Targeted environment cleanup requires exact identities and environments-only."
+            )
         from lambdaforge.controlplane.StorageAdmission import StorageAdmission
 
         pressure_before = StorageAdmission.observe(descriptor)
@@ -487,8 +620,12 @@ class StorageOperations:
         refs.setdefault("environments", set()).update(inventory["environments"])
         refs.setdefault("bundles", set()).update(inventory.get("tool_bundles", ()))
         terminal_jobs: set[str] = set(refs.get("terminal_jobs", ()))
-        protected_jobs = refs.get("protected_jobs", set()) | set(
-            inventory.get("protected_jobs", ())
+        job_root = roots["job_workspaces"].resolve()
+        result_sources = cls.result_source_jobs(job_root)
+        protected_jobs = (
+            refs.get("protected_jobs", set())
+            | result_sources
+            | set(inventory.get("protected_jobs", ()))
         )
         for job in roots["job_workspaces"].glob("job-*"):
             if job.is_symlink() or not job.is_dir():
@@ -525,17 +662,25 @@ class StorageOperations:
         for job_id in sorted(terminal_jobs - protected_jobs):
             if descriptor.get("environments_only"):
                 break
-            result = cls.compact_job(descriptor, job_id, apply=apply)
+            result = cls._compact_job(descriptor, job_root, job_id, result_sources, apply=apply)
             candidates.extend(result["candidates"])
         markers = (*cache.glob(".environment-build-*.lock"), *cache.glob(".python-runtime-*.lock"))
         builds: set[str] = set()
         build_reasons: dict[str, str] = {}
         orphan_names: set[str] = set()
+        interrupted_prefixes: set[str] = set()
         repairs = cls._read_json(roots["state"] / "storage-reference-repairs.json") or {}
-        for identity in repairs.get("retired_builds", {}):
+        for identity, retirement in repairs.get("retired_builds", {}).items():
             marker = cache / f".environment-build-{identity}.lock"
             if not marker.exists() and not cls._orphan_builder_process_present(marker):
                 orphan_names.add(identity)
+                publication = retirement.get("publication") or {}
+                if (
+                    retirement.get("publication_state") == "interrupted"
+                    and publication.get("contract") == "stable-prefix-v1"
+                    and publication.get("prefix") == str(roots["environments"] / identity)
+                ):
+                    interrupted_prefixes.add(identity)
         for marker in markers:
             owner = cls._read_json(marker / "owner.json" if marker.is_dir() else marker) or {}
             for category in ("environments", "bundles", "runtimes"):
@@ -550,8 +695,11 @@ class StorageOperations:
                 ),
                 None,
             )
-            if hypothetical and hypothetical.get("owner") != cls._read_json(
-                marker / "owner.json" if marker.is_dir() else marker
+            if hypothetical and (
+                hypothetical.get("owner")
+                != cls._read_json(marker / "owner.json" if marker.is_dir() else marker)
+                or hypothetical.get("publication")
+                != (cls._read_json(marker / "publication.json") if marker.is_dir() else None)
             ):
                 raise ValueError("Build evidence changed after repair preview; inspect again.")
             if (
@@ -564,6 +712,10 @@ class StorageOperations:
                     .removeprefix(".python-runtime-")
                     .removesuffix(".lock")
                 )
+                if hypothetical and hypothetical.get("publication"):
+                    interrupted_prefixes.add(
+                        marker.name.removeprefix(".environment-build-").removesuffix(".lock")
+                    )
             else:
                 import math
 
@@ -630,6 +782,8 @@ class StorageOperations:
                 continue
             keep = runtime_refs if category == "runtimes" else refs.get(category, set())
             for child in sorted(root.iterdir()):
+                if selections and (category != "environments" or child.name not in selections):
+                    continue
                 if (
                     child.is_symlink()
                     or child.name.startswith(".")
@@ -668,6 +822,8 @@ class StorageOperations:
                             and all(v in "0123456789abcdef" for v in publication["token"])
                         ):
                             item["reason"] = "failed-publication"
+                        elif child.name in interrupted_prefixes:
+                            item["reason"] = "interrupted-publication"
                         elif not any(
                             child.name.startswith(f".{value}.tmp-") for value in orphan_names
                         ):
@@ -798,6 +954,16 @@ class StorageOperations:
                     if lease is not None:
                         lease.release()
             for marker in markers:
+                if (marker / "publication.json").exists() or (
+                    marker / "publication.json"
+                ).is_symlink():
+                    continue  # Interrupted publication needs explicit audited retirement.
+                if (
+                    selections
+                    and marker.name.removeprefix(".environment-build-").removesuffix(".lock")
+                    not in selections
+                ):
+                    continue
                 if cls._orphan_lease(marker):
                     cls._remove_owned(marker, cache)
         grouped: dict[str, dict[str, int]] = {}
@@ -1041,10 +1207,44 @@ class StorageOperations:
                     "name": path.name,
                     "path": str(path),
                     "owner": record,
+                    "publication": cls._read_json(path / "publication.json")
+                    if path.is_dir()
+                    else None,
                     "orphan_on_build_host": cls._orphan_lease(path),
                 }
             )
-        return {"issues": inventory["issues"], "builds": locks}
+        repairs = cls._read_json(roots["state"] / "storage-reference-repairs.json") or {}
+        interrupted = []
+        for identity, record in repairs.get("retired_builds", {}).items():
+            if (
+                not isinstance(identity, str)
+                or re.fullmatch(r"(?:env|deps)-[a-zA-Z0-9-]+", identity) is None
+            ):
+                continue
+            prefix = roots["environments"] / identity
+            marker = roots["environments"].parent / f".environment-build-{identity}.lock"
+            publication = record.get("publication") or {}
+            if (
+                record.get("publication_state") == "interrupted"
+                and prefix.is_dir()
+                and not prefix.is_symlink()
+                and not marker.exists()
+                and publication.get("prefix") == str(prefix)
+                and not (prefix / ".lambdaforge-environment.json").exists()
+            ):
+                interrupted.append(
+                    {
+                        "environment_id": identity,
+                        "state": "interrupted/non-ready",
+                        "prefix": str(prefix),
+                        "action": f"lf clean --environment {identity} --json",
+                    }
+                )
+        return {
+            "issues": inventory["issues"],
+            "builds": locks,
+            "interrupted_publications": interrupted,
+        }
 
     @staticmethod
     def _orphan_builder_process_present(path: Path) -> bool:
@@ -1361,6 +1561,9 @@ class StorageOperations:
                         ("environment_id", "env-tool-"),
                         ("entrypoint_bundle_id", "tool-code-"),
                     )
+                    if key != "entrypoint_bundle_id"
+                    or binding.get("manager") != "conda"
+                    or key in binding
                 ):
                     valid = False
             if not valid:
@@ -1376,7 +1579,8 @@ class StorageOperations:
                 return
             for binding in values:
                 protected.add(binding["environment_id"])
-                tool_bundles.add(binding["entrypoint_bundle_id"])
+                if binding.get("entrypoint_bundle_id"):
+                    tool_bundles.add(binding["entrypoint_bundle_id"])
 
         add_tools(roots["state"] / "tool-runtimes.json")
         pointer = roots["state"] / "active-environment"
@@ -1599,14 +1803,41 @@ class StorageOperations:
                     raise ValueError(
                         f"Build {name} still has live or unverified owners/descendants."
                     )
-                if marker.is_dir() and {value.name for value in marker.iterdir()} != {"owner.json"}:
-                    raise ValueError(f"Build {name} has unexpected content; retained.")
                 identity = name.removeprefix(".environment-build-").removesuffix(".lock")
-                released.append({"name": name, "path": str(marker), "owner": owner})
+                publication = (
+                    cls._read_json(marker / "publication.json") if marker.is_dir() else None
+                )
+                expected_files = {"owner.json"}
+                if publication is not None:
+                    prefix = roots["environments"] / identity
+                    token = publication.get("token")
+                    if (
+                        publication != selection.get("publication")
+                        or publication.get("contract") != "stable-prefix-v1"
+                        or publication.get("prefix") != str(prefix)
+                        or publication.get("state") != "building"
+                        or not isinstance(token, str)
+                        or re.fullmatch(r"[0-9a-f]{32}", token) is None
+                        or prefix.is_symlink()
+                        or not prefix.is_dir()
+                        or (prefix / ".lambdaforge-environment.json").exists()
+                        or (prefix / ".lambdaforge-environment.json").is_symlink()
+                    ):
+                        raise ValueError(
+                            f"Build {name} publication changed/ready/unsafe; retained."
+                        )
+                    expected_files.add("publication.json")
+                if marker.is_dir() and {value.name for value in marker.iterdir()} != expected_files:
+                    raise ValueError(f"Build {name} has unexpected content; retained.")
+                released.append(
+                    {"name": name, "path": str(marker), "owner": owner, "publication": publication}
+                )
                 audit.setdefault("retired_builds", {})[identity] = {
                     "owner": owner,
                     "retired_at": time.time(),
                     "controller_proof": proof,
+                    "publication": publication,
+                    "publication_state": "interrupted" if publication else None,
                 }
             if apply:
                 for item in retired:
@@ -1620,6 +1851,10 @@ class StorageOperations:
                     if (
                         cls._read_json(marker / "owner.json" if marker.is_dir() else marker)
                         != owner
+                        or (
+                            cls._read_json(marker / "publication.json") if marker.is_dir() else None
+                        )
+                        != item["publication"]
                     ):
                         raise ValueError(f"Build {item['name']} changed during repair; retained.")
                     cls._remove_owned(marker, cache)
@@ -1640,6 +1875,33 @@ class StorageOperations:
                 ),
             }
 
+    @classmethod
+    def result_source_jobs(cls, job_root: Path) -> set[str]:
+        """Read native consumer requests, without probing processes or touching artifacts."""
+        sources: set[str] = set()
+        for request_path in job_root.glob("job-*/request.json"):
+            if request_path.parent.is_symlink():
+                continue
+            state = cls._read_json(request_path.with_name("state.json")) or {}
+            if state.get("state") in {"succeeded", "planned"}:
+                continue
+            request = cls._read_json(request_path) or {}
+            for arg in request.get("command", ()):
+                if not isinstance(arg, str) or not arg.startswith("LAMBDAFORGE_RESULT_LOCATIONS="):
+                    continue
+                locations = json.loads(arg.partition("=")[2])
+                if not isinstance(locations, dict) or any(
+                    not isinstance(directory, str) for directory in locations.values()
+                ):
+                    raise ValueError(f"Invalid result retention evidence in {request_path}.")
+                for directory in locations.values():
+                    path = Path(directory)
+                    if path.is_relative_to(job_root):
+                        relative = path.relative_to(job_root)
+                        if relative.parts and relative.parts[0].startswith("job-"):
+                            sources.add(relative.parts[0])
+        return sources
+
     @staticmethod
     def _read_json(path: Path) -> dict[str, Any] | None:
         if not path.is_file() or path.is_symlink():
@@ -1653,6 +1915,8 @@ class StorageOperations:
     @classmethod
     def main(cls, argv: Sequence[str] | None = None) -> int:
         values = tuple(argv if argv is not None else sys.argv[1:])
+        if values == ("probe-delete-reader",):
+            return cls._probe_delete_reader()
         if len(values) not in {2, 4}:
             raise SystemExit(
                 "Usage: StorageOperations status DESCRIPTOR | "
@@ -1665,6 +1929,10 @@ class StorageOperations:
             payload = cls.status(descriptor)
         elif values[0] == "reconcile" and len(values) == 4:
             payload = cls.reconcile(descriptor, apply=values[3] == "true")
+        elif values[0] == "reconcile-gpu" and len(values) == 4:
+            payload = cls.reconcile_gpu(
+                descriptor, job_id=json.loads(values[2]).get("job_id"), apply=values[3] == "true"
+            )
         elif values[0] == "repair" and len(values) == 4:
             payload = cls.repair_references(
                 descriptor, json.loads(values[2]), apply=values[3] == "true"

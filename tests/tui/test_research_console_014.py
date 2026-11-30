@@ -144,7 +144,7 @@ class FakeServices:
             "export_kind": "final",
         }
 
-    def validate_work(self, config):
+    def validate_work(self, config, *, cluster=None):
         self.calls.append(("validate_work", config))
         return {"valid": True, "summary": "valid"}
 
@@ -747,6 +747,151 @@ def test_run_dialog_has_one_submit_action_that_validates_before_submission(tmp_p
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize("page", ["work", "studies"])
+def test_batch_delete_reviews_visible_rows_and_only_applies_ready_items(page: str) -> None:
+    from textual.widgets import Input, Static
+
+    from lambdaforge.tui.screens.HistoryDeletion import HistoryDeletion
+
+    class BatchServices(FakeServices):
+        def delete_works(self, selectors, *, reviewed=None):
+            self.calls.append(("delete_works", (tuple(selectors), reviewed)))
+            items = []
+            for key in selectors:
+                if key == "work-active":
+                    items.append({"work_id": key, "error": "Cancel it first."})
+                else:
+                    items.append(
+                        {
+                            "work_id": key,
+                            "workspaces": [{"reclaimable_bytes": 1024, "reclaimed_bytes": 1024}],
+                            "deletion_scope": [{"job_id": "job-" + key.removeprefix("work-")}],
+                        }
+                    )
+            return {"items": items}
+
+    rows = [
+        {
+            "work_id": "work-" + key, "name": key, "cluster": cluster, "state": state,
+            "study_expected": page == "studies", "imported": imported,
+        }
+        for key, cluster, state, imported in (
+            ("finished", "gpu12", "succeeded", False),
+            ("failed", "gpu12", "failed", False),
+            ("active", "gpu12", "running", False),
+            ("imported", "gpu12", "succeeded", True),
+            ("other", "local", "succeeded", False),
+        )
+    ]
+    services = BatchServices({"work": {"items": rows}, "clusters": []})
+
+    async def exercise() -> None:
+        app = LambdaForgeApp(services=services)
+        async with app.run_test(size=(110, 34)) as pilot:
+            await pilot.click(f"#nav-{page}")
+            await pilot.pause(0.1)
+            app.query_one(f"#{page} #screen-filter", Input).value = "gpu12"
+            await pilot.pause()
+            await pilot.click(f"#{page}-delete-selected")
+            assert isinstance(app.screen, HistoryDeletion)
+            assert set(app.screen.labels) == {"work-finished", "work-failed", "work-active"}
+            await pilot.click("#history-all")
+            await pilot.click("#history-review")
+            await pilot.pause(0.1)
+            report = app.screen.query_one("#history-results", Static).render()
+            assert "Cancel it first." in str(report)
+            assert len([call for call in services.calls if call[0] == "delete_works"]) == 1
+            await pilot.click("#history-apply")
+            await pilot.pause(0.1)
+            actions = [payload for action, payload in services.calls if action == "delete_works"]
+            assert set(actions[1][0]) == {"work-finished", "work-failed"}
+            assert actions[1][1] is not None
+            assert "2 removed" in str(app.screen.query_one("#history-status", Static).render())
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("page", ["work", "studies", "datasets"])
+def test_batch_toolbar_range_and_delete_all_at_80_columns(page: str) -> None:
+    from textual.widgets import DataTable, Input, Select
+
+    from lambdaforge.tui.screens.DeletableDataScreen import DeletableDataScreen
+    from lambdaforge.tui.screens.HistoryDeletion import HistoryDeletion
+
+    rows = [
+        {
+            "work_id": f"work-{index}", "name": name, "cluster": "gpu12", "state": "succeeded",
+            "study_expected": page == "studies", "version": "1", "dataset_id": f"sha256:{index}",
+            "placements": [
+                {"cluster": "gpu12", "root": f"/data/{index}"},
+                {"cluster": "gpu16", "root": f"/other/{index}"},
+            ],
+        }
+        for index, name in enumerate(("sample0", "sample1", "sample2", "sample3", "not visible"))
+    ]
+
+    class Services(FakeServices):
+        def dataset_rows(self):
+            return rows
+
+        def delete_works(self, selectors, *, reviewed=None):
+            self.calls.append(("batch", (tuple(selectors), None, reviewed)))
+            return {"items": [
+                {"work_id": key, "deletion_scope": [{"id": key}], "workspaces": []}
+                for key in selectors
+            ]}
+
+        def delete_dataset_copies(self, copies, *, cluster, reviewed=None):
+            assert all(copy["root"].startswith("/data/") for copy in copies.values())
+            self.calls.append(("batch", (tuple(copies), cluster, reviewed)))
+            return {"items": [
+                {"key": key, "deletion_scope": [copy], "placements": []}
+                for key, copy in copies.items()
+            ]}
+
+    services = Services({"work": {"items": rows}, "clusters": []})
+
+    async def exercise() -> None:
+        app = LambdaForgeApp(services)
+        async with app.run_test(size=(80, 24)) as pilot:
+            app.show_screen(page)
+            await pilot.pause(0.1)
+            browser = app.query_one(f"#{page}", DeletableDataScreen)
+            browser.query_one("#screen-filter", Input).value = "sample"
+            if page == "datasets":
+                assert await pilot.click("#datasets-delete-all")
+                assert not isinstance(app.screen, HistoryDeletion)
+                browser.query_one("#datasets-delete-target", Select).value = "gpu12"
+            await pilot.pause()
+            keys = [browser.deletion_key(row) for row in rows[:4]]
+            table = browser.query_one("#screen-table", DataTable)
+            assert await pilot.click(table, offset=(2, 2))
+            assert await pilot.click(table, offset=(2, 4), shift=True)
+            assert browser.marked == set(keys[:3])
+            table.focus()
+            await pilot.press("shift+down")
+            assert browser.marked == set(keys)
+            await pilot.press("shift+up")
+            assert browser.marked == set(keys[:3])
+            assert await pilot.click(f"#{page}-delete-selected")
+            assert isinstance(app.screen, HistoryDeletion)
+            assert set(app.screen.labels) == set(keys[:3])
+            await pilot.press("escape")
+            assert not [event for event in services.calls if event[0] == "batch"]
+
+            assert await pilot.click(f"#{page}-delete-all")
+            assert isinstance(app.screen, HistoryDeletion)
+            await pilot.pause(0.2)
+            previews = [payload for action, payload in services.calls if action == "batch"]
+            assert previews == [(tuple(keys), "gpu12" if page == "datasets" else None, None)]
+            await pilot.click("#history-apply")
+            await pilot.pause(0.15)
+            applies = [payload for action, payload in services.calls if action == "batch"]
+            assert len(applies) == 2 and set(applies[-1][2]) == set(keys)
+
+    asyncio.run(exercise())
+
+
 def test_run_dialog_submits_even_if_the_validated_preview_cannot_render(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -800,7 +945,7 @@ def test_run_dialog_treats_authored_explanation_as_literal_text(tmp_path: Path) 
 
 def test_run_dialog_renders_yaml_failure_once_and_does_not_submit(tmp_path: Path) -> None:
     class InvalidYamlServices(FakeServices):
-        def validate_work(self, config):
+        def validate_work(self, config, *, cluster=None):
             self.calls.append(("validate_work", config))
             return {
                 "valid": False,
@@ -833,6 +978,40 @@ def test_run_dialog_renders_yaml_failure_once_and_does_not_submit(tmp_path: Path
             assert not app.screen.query_one("#launch-submit").disabled
             assert not any(call[0] == "explain_work" for call in services.calls)
             assert not any(call[0] == "submit_work" for call in services.calls)
+
+    asyncio.run(exercise())
+
+
+def test_run_dialog_explains_missing_result_placement_without_submitting(tmp_path: Path) -> None:
+    class ResultServices(FakeServices):
+        def validate_work(self, config, *, cluster=None):
+            return {
+                "valid": True,
+                "explanation": {
+                    "result_inputs": [{
+                        "execution": "execution-example",
+                        "cluster": "producer-site",
+                        "placement": "requires-transfer",
+                    }],
+                },
+            }
+
+    services = ResultServices()
+    config = tmp_path / "consumer.yaml"
+    config.write_text("name: study\nrun: project.Study\n", encoding="utf-8")
+
+    async def exercise() -> None:
+        app = LambdaForgeApp(services)
+        async with app.run_test() as pilot:
+            await pilot.click("#nav-run")
+            app.screen.query_one("#launch-config").value = str(config)
+            await pilot.click("#launch-submit")
+            await pilot.pause(0.15)
+            assert isinstance(app.screen, WorkLaunchDialog)
+            preview = str(app.screen.query_one("#launch-preview-content").render())
+            assert "TRANSFER REQUIRED" in preview and "execution-example" in preview
+            assert not any(call[0] == "submit_work" for call in services.calls)
+            assert not app.screen.query_one("#launch-submit").disabled
 
     asyncio.run(exercise())
 
@@ -1070,14 +1249,14 @@ def test_work_table_and_logs_accept_live_snapshots() -> None:
             app.show_screen("work")
             await pilot.pause(0.1)
             table = app.query_one("#work #screen-table")
-            assert str(table.get_row_at(0)[2]) == "preparing"
+            assert str(table.get_row_at(0)[3]) == "preparing"
             services.snapshot = {
                 **preparing,
                 "work": {"items": [{**preparing["work"]["items"][0], "state": "running"}]},
             }
             app.query_one("#work")._refresh_visible()
             await pilot.pause(0.1)
-            assert str(table.get_row_at(0)[2]) == "running"
+            assert str(table.get_row_at(0)[3]) == "running"
 
             table.move_cursor(row=0)
             await pilot.press("enter")
@@ -1123,8 +1302,8 @@ def test_same_named_work_on_two_clusters_has_distinct_rows_and_navigation() -> N
             await pilot.pause(0.1)
             table = app.query_one("#work #screen-table")
             assert table.row_count == 2
-            assert str(table.get_row_at(0)[1]) == "local"
-            assert str(table.get_row_at(1)[1]) == "citius-ctgpgpu12"
+            assert str(table.get_row_at(0)[2]) == "local"
+            assert str(table.get_row_at(1)[2]) == "citius-ctgpgpu12"
 
             table.move_cursor(row=1)
             await pilot.press("enter")
@@ -1283,7 +1462,7 @@ def test_studies_refresh_live_without_expanding_admission_json() -> None:
             await pilot.pause(0.1)
             screen = app.query_one("#studies")
             table = screen.query_one("#screen-table")
-            assert str(table.get_row_at(0)[1]) == "staging"
+            assert str(table.get_row_at(0)[3]) == "staging"
 
             detail = screen.detail(0)
             assert "Admission   limited · launch stagger or lease" in detail
@@ -1293,7 +1472,7 @@ def test_studies_refresh_live_without_expanding_admission_json() -> None:
             services.snapshot = snapshot("running")
             screen._refresh_visible()
             await pilot.pause(0.1)
-            assert str(table.get_row_at(0)[1]) == "running"
+            assert str(table.get_row_at(0)[3]) == "running"
 
     asyncio.run(exercise())
 

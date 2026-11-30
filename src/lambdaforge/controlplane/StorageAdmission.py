@@ -61,12 +61,12 @@ class StorageAdmission:
         import json
         from uuid import uuid4
 
-        import psutil
-
         raw = os.environ.get("LAMBDAFORGE_STORAGE_POLICY")
         if not raw:
             yield
             return
+        import psutil
+
         destination = destination.absolute()
         if any(part.is_symlink() for part in (destination, *destination.parents)):
             raise ValueError("Storage transaction destination cannot be symbolic.")

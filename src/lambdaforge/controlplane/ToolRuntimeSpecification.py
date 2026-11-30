@@ -16,6 +16,7 @@ import tomli
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
+from lambdaforge.controlplane.NativeEnvironment import NativeEnvironmentSpecification
 from lambdaforge.ImmutableJson import FrozenJsonMapping
 
 
@@ -35,6 +36,7 @@ class ToolRuntimeSpecification:
     project_root: Path
     policy: Mapping[str, Any]
     entrypoints: Mapping[str, Path]
+    native: NativeEnvironmentSpecification | None = None
 
     @classmethod
     def discover(cls, project: Path | None) -> tuple[ToolRuntimeSpecification, ...]:
@@ -59,6 +61,26 @@ class ToolRuntimeSpecification:
             value, Mapping
         ):
             raise ValueError("Tool runtimes require safe names and declarative TOML tables.")
+        if value.get("manager") == "conda":
+            native = NativeEnvironmentSpecification.from_mapping(
+                project.resolve(), value, isolated=True
+            )
+            if not native.required_executables or not native.dependencies:
+                raise ValueError("Conda tools require packages and required_executables.")
+            policy = native.planning_summary()
+            if native.package_cache is not None:
+                policy["package_cache"] = native.package_cache.relative_to(
+                    project.resolve()
+                ).as_posix()
+            return cls(
+                name,
+                project.resolve(),
+                FrozenJsonMapping(
+                    {"tool_runtime_version": 1, "manager": "conda", "native": policy}
+                ),
+                MappingProxyType({}),
+                native,
+            )
         allowed = {
             "python",
             "requirements",

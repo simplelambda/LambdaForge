@@ -30,8 +30,6 @@ from uuid import uuid4
 import tomli
 
 from lambdaforge._version import VERSION
-from lambdaforge.data.DatasetReference import DatasetReference
-from lambdaforge.data.DatasetRegistry import DatasetRegistry
 from lambdaforge.data.DatasetResolver import DatasetResolver
 from lambdaforge.diagnostics.failure import classify_failure
 from lambdaforge.diagnostics.models import LambdaForgeError
@@ -96,6 +94,13 @@ from lambdaforge.work.atomic import atomic_write_text
 from lambdaforge.work.cache import WorkCache
 from lambdaforge.work.checkpoints import CheckpointCollection, checkpoint_payloads
 from lambdaforge.work.config import RunDefinition, WorkConfig, import_work_class
+from lambdaforge.work.dataset_inputs import (
+    DatasetLookup,
+    dataset_reference,
+    dataset_registry,
+    registered_dataset_id,
+    verify_dataset_pin,
+)
 from lambdaforge.work.design import ExecutionPolicy, StudyConvergenceState
 from lambdaforge.work.dispatcher import StudyDispatcher
 from lambdaforge.work.managed import (
@@ -126,6 +131,7 @@ from lambdaforge.work.recovery import (
     validate_recovery_configuration,
 )
 from lambdaforge.work.recovery_dependencies import recovery_dependency_preview, recovery_namespaces
+from lambdaforge.work.RecoveryAllocationGuard import original_guard_values
 from lambdaforge.work.retention import compact_attempt
 from lambdaforge.work.runtime import WorkRuntime
 from lambdaforge.work.state import StudyState, execution_evidence
@@ -156,6 +162,7 @@ class WorkExecutionPlan:
     resources: Mapping[str, Any]
     reuse: bool
     preflight: Mapping[str, Any] = field(default_factory=dict)
+    operational_recovery: Mapping[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Return a stable JSON planning envelope."""
@@ -168,6 +175,7 @@ class WorkExecutionPlan:
             "levels": [[dict(run) for run in level] for level in self.levels],
             "resources": dict(self.resources),
             "reuse": self.reuse,
+            "operational_recovery": dict(self.operational_recovery),
             "preflight": dict(self.preflight),
         }
 
@@ -215,11 +223,17 @@ class WorkRunner:
         # change. An external owner must not reuse unrelated local or another Fleet's paths.
         self._execution_root_override = execution_root.resolve() if execution_root else None
 
-    def plan(self, config: WorkConfig, *, rerun: bool = False) -> WorkExecutionPlan:
+    def plan(
+        self,
+        config: WorkConfig,
+        *,
+        rerun: bool = False,
+        dataset_lookup: DatasetLookup | None = None,
+    ) -> WorkExecutionPlan:
         """Resolve expansion/identity without constructing a Work or creating state."""
         source = self._source(config)
         self._verify_shared_bundle_inputs(source)
-        study_identity = self._study_identity(config)
+        study_identity = self._study_identity(config, dataset_lookup=dataset_lookup)
         execution_id = self._execution_id(study_identity, rerun=rerun)
         execution_dir = (
             self._execution_root_override or self._execution_root(source, config.name)
@@ -339,6 +353,7 @@ class WorkRunner:
         resume_execution: Path | None = None,
         resume_study_path: Path | None = None,
         accept_code_change: bool = False,
+        accept_operational_changes: bool = False,
     ) -> WorkExecutionPlan | WorkExecutionResult:
         """Execute sequential levels and process-isolated parallel Work Runs."""
         if self._dispatcher is not None and (
@@ -353,13 +368,20 @@ class WorkRunner:
                 "Refusing to start a Study whose model publication cannot be fulfilled."
             )
         manifest: Mapping[str, Any] | None = None
+        if resume_execution is None and config.operational_recovery:
+            raise ValueError("Operational identity views are restricted to owned native recovery.")
         if resume_execution is not None:
             if rerun or restart:
                 raise ValueError("Study recovery cannot be combined with --rerun or --restart.")
             execution_dir = Path(resume_execution).expanduser().absolute()
             manifest = validate_execution(execution_dir)
             config = restore_seed_context(config, manifest)
-        elif accept_code_change or resume_study_path is not None:
+            if config.operational_recovery and not accept_operational_changes and not dry_run:
+                raise ValueError(
+                    "Operational recovery changes require --accept-operational-changes. Review "
+                    "the exact recovery plan; code acknowledgement alone does not approve them."
+                )
+        elif accept_code_change or accept_operational_changes or resume_study_path is not None:
             raise ValueError("Recovery options require an existing Study execution.")
         plan = self.plan(config, rerun=rerun)
         if manifest is not None:
@@ -385,6 +407,7 @@ class WorkRunner:
                     execution_dir,
                     manifest,
                     bindings=config.recovery_file_bindings.get(config.levels[0].runs[0].name, {}),
+                    operational_recovery=config.operational_recovery,
                 )
             validate_recovery_configuration(config, manifest)
             previous_identity = manifest.get("scientific_fingerprint")
@@ -398,7 +421,12 @@ class WorkRunner:
                     "Consumer code changed. Use --accept-code-change only if previous metrics "
                     "and checkpoints remain scientifically compatible; otherwise start a new Study."
                 )
-            plan = replace(plan, execution_id=str(manifest["execution_id"]), reuse=False)
+            plan = replace(
+                plan,
+                execution_id=str(manifest["execution_id"]),
+                reuse=False,
+                operational_recovery=config.operational_recovery,
+            )
         else:
             execution_dir = (
                 self._execution_root_override or self._execution_root(plan.source, config.name)
@@ -406,9 +434,11 @@ class WorkRunner:
         if dry_run:
             return plan
         from lambdaforge.controlplane.StorageAdmission import StorageAdmission
+        from lambdaforge.work.ResultInput import hold_native_result_locations
 
         with (
             StorageAdmission.worker_lease(config.resources.storage_bytes),
+            hold_native_result_locations(),
             CrossProcessFileLock(
                 execution_dir / ".controller.lock",
                 shared=False,
@@ -424,6 +454,7 @@ class WorkRunner:
                 restart=restart,
                 recovering=resume_execution is not None,
                 resume_study_path=resume_study_path,
+                accept_code_change=accept_code_change,
             )
 
     def _run_plan(
@@ -436,6 +467,7 @@ class WorkRunner:
         restart: bool,
         recovering: bool,
         resume_study_path: Path | None,
+        accept_code_change: bool = False,
     ) -> WorkExecutionResult:
         existing = execution_dir / "result.json"
         if existing.is_file() and not rerun:
@@ -458,6 +490,21 @@ class WorkRunner:
         )
         if recovering:
             self._restore_study_telemetry(resume_study_path)
+            telemetry = StudyTelemetry.from_environment()
+            if (
+                telemetry is not None
+                and config.operational_recovery.get("contract") == "study-concurrency-v1"
+            ):
+                telemetry.controller_decision(
+                    {
+                        "action": "RECOVERY_OPERATIONAL_OVERRIDE",
+                        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+                        "execution_id": plan.execution_id,
+                        "effective_execution": config.levels[0].runs[0].execution_policy.to_dict(),
+                        "operational_recovery": dict(config.operational_recovery),
+                        "operational_changes_approved": True,
+                    }
+                )
             with (execution_dir / "recovery-history.jsonl").open("a", encoding="utf-8") as stream:
                 stream.write(
                     json.dumps(
@@ -467,7 +514,13 @@ class WorkRunner:
                             "scientific_fingerprint": plan.scientific_fingerprint,
                             "code_identity": _code_identity(self._project_root(plan.source.parent)),
                             "compatible_evidence_reuse": True,
+                            "accept_code_change": accept_code_change,
                             "effective_resources": config.resources.to_dict(),
+                            "effective_execution": config.levels[0]
+                            .runs[0]
+                            .execution_policy.to_dict(),
+                            "operational_recovery": dict(config.operational_recovery),
+                            "operational_changes_approved": bool(config.operational_recovery),
                         },
                         sort_keys=True,
                     )
@@ -630,6 +683,7 @@ class WorkRunner:
                             "source": plan.source,
                             "restart": restart,
                             "study_recovery": recovering,
+                            "operational_recovery": dict(config.operational_recovery),
                             "recovery_file_bindings": config.recovery_file_bindings.get(
                                 definition.name, {}
                             ),
@@ -1153,8 +1207,13 @@ class WorkRunner:
 
     @staticmethod
     def _study_identity(
-        config: WorkConfig, *, code_identity: Mapping[str, Any] | None = None
+        config: WorkConfig,
+        *,
+        code_identity: Mapping[str, Any] | None = None,
+        dataset_lookup: DatasetLookup | None = None,
     ) -> str:
+        from lambdaforge.work.RecoveryConcurrency import identity_execution_policy
+
         source = WorkRunner._source(config)
         source_dir = source.parent
         payload = {
@@ -1169,19 +1228,26 @@ class WorkRunner:
                         "name": definition.name,
                         "work_class": definition.work_class,
                         "parameters": _identity_values(
-                            definition.parameters,
+                            original_guard_values(
+                                definition.parameters, config.operational_recovery
+                            ),
                             source_dir,
                             bindings=config.recovery_file_bindings.get(definition.name, {}),
+                            dataset_lookup=dataset_lookup,
                         ),
                         "seeds": definition.seeds,
                         "variants": [dict(variant) for variant in definition.variants],
                         "objective": dict(definition.objective or {}),
                         "search_policy": (
-                            definition.search_policy.to_dict()
+                            identity_execution_policy(
+                                definition.search_policy.to_dict(), config.operational_recovery
+                            )
                             if definition.search_policy is not None
                             else None
                         ),
-                        "execution_policy": definition.execution_policy.to_dict(),
+                        "execution_policy": identity_execution_policy(
+                            definition.execution_policy.to_dict(), config.operational_recovery
+                        ),
                         "study_design": (
                             definition.study_design.to_dict()
                             if definition.study_design is not None
@@ -1384,6 +1450,7 @@ def _validate_fixed_recovery(
     manifest: Mapping[str, Any],
     *,
     bindings: Mapping[str, Any] | None = None,
+    operational_recovery: Mapping[str, Any] | None = None,
 ) -> None:
     """Validate per-cell identities before dry-run returns or recovery writes its audit."""
     inventory = fixed_inventory(execution_dir, manifest=manifest)
@@ -1401,7 +1468,7 @@ def _validate_fixed_recovery(
         if prior is None:
             continue
         _parameters, inputs, identity_parameters = _resolve_inputs(
-            {**definition.parameters, **variant},
+            original_guard_values({**definition.parameters, **variant}, operational_recovery or {}),
             source.parent,
             bindings=bindings,
         )
@@ -2058,6 +2125,13 @@ def _execute_run_inner(specification: Mapping[str, Any]) -> WorkResult:
         source.parent,
         bindings=specification.get("recovery_file_bindings"),
     )
+    operational_recovery = specification.get("operational_recovery", {})
+    if operational_recovery and operational_recovery.get("contract") != "study-concurrency-v1":
+        if not specification.get("study_recovery") or not specification.get("recovery_run_id"):
+            raise ValueError(
+                "Operational allocation controls require an owned recovered single Run."
+            )
+        identity_parameters = original_guard_values(identity_parameters, operational_recovery)
     seed = specification["seed"]
     trial_index = int(specification["trial_index"])
     code_identity = _code_identity(project_root)
@@ -2131,6 +2205,8 @@ def _execute_run_inner(specification: Mapping[str, Any]) -> WorkResult:
             "parameters": identity_parameters,
             "seed": seed,
             "trial": {"index": trial_index},
+            "operational_recovery": dict(operational_recovery),
+            "effective_parameters": specification["parameters"],
             "seed_metadata": specification.get("seed_metadata"),
         },
     )
@@ -2367,7 +2443,11 @@ def _execute_run_inner(specification: Mapping[str, Any]) -> WorkResult:
         target_step=fidelity.target if fidelity is not None else None,
     )
     if specification.get("study_recovery"):
-        termination = {**dict(termination), "recovery_checkpoint_root": str(checkpoint_root)}
+        termination = {
+            **dict(termination),
+            "recovery_checkpoint_root": str(checkpoint_root),
+            "operational_recovery": dict(operational_recovery),
+        }
     if specification.get("hpo_scientific_continuation"):
         termination = {
             **dict(termination),
@@ -6823,6 +6903,7 @@ def _execute_gpu_admitted_runs(
                         "trial": value.get("trial_index"),
                         "gpu": slot,
                         "reason": reason or "fresh-launch-check-did-not-admit",
+                        "reservations": value.get("resource_launch_reservations", ()),
                     }
                 )
                 block_key = (action.key, slot)
@@ -7052,6 +7133,7 @@ def _launch_gpu_run(
 ) -> tuple[Any, ProcessPoolExecutor] | None:
     """Start one fresh worker, coordinating shared-host admission across Studies."""
     value.pop("resource_launch_block", None)
+    value.pop("resource_launch_reservations", None)
     raw_root = os.environ.get("LAMBDAFORGE_GPU_ADMISSION_ROOT")
     peer_startup_bytes = 0
 
@@ -7205,6 +7287,9 @@ def _launch_gpu_run(
         def coordination_wait(reason: str) -> None:
             value["resource_launch_block"] = reason
 
+        def coordination_blockers(rows: list[dict[str, Any]]) -> None:
+            value["resource_launch_reservations"] = rows
+
         return shared_gpu_launch(
             Path(raw_root),
             stable_token,
@@ -7239,6 +7324,7 @@ def _launch_gpu_run(
             if row.get("quality") == "measured"
             else None,
             on_wait=coordination_wait,
+            on_blockers=coordination_blockers,
         )
     except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
         # A damaged/contended operational ledger cannot authorize a launch or kill healthy
@@ -10414,20 +10500,14 @@ def _resolve_inputs(
                 inputs[name] = record
                 return path, {"file": {"sha256": digest, "size_bytes": size}}
             if set(item) == {"dataset"}:
-                configured = str(item["dataset"])
-                reference = (
-                    configured if configured.startswith("dataset:") else f"dataset:{configured}"
-                )
-                registry_path = os.environ.get(
-                    "LAMBDAFORGE_DATASET_REGISTRY"
-                ) or DatasetRegistry.project_path(source_dir)
+                reference = dataset_reference(item["dataset"])
                 cluster = os.environ.get("LAMBDAFORGE_CLUSTER", "local")
                 resolution = DatasetResolver(
-                    DatasetRegistry(registry_path),
+                    dataset_registry(source_dir),
                     environment=cluster,
                     managed_environment=cluster,
                     source_dir=source_dir,
-                ).resolve(DatasetReference.parse(reference))
+                ).resolve(reference)
                 path = Path(resolution.location.uri)
                 content_id = (
                     str(
@@ -10437,6 +10517,7 @@ def _resolve_inputs(
                     )
                     or None
                 )
+                verify_dataset_pin(reference.selector, content_id)
                 record = WorkInput(
                     name, "dataset", resolution.exact_reference, path, content_id=content_id
                 )
@@ -10460,7 +10541,12 @@ def _resolve_inputs(
 
 
 def _identity_values(
-    value: Any, source_dir: Path, *, bindings: Mapping[str, Any] | None = None, role: str = ""
+    value: Any,
+    source_dir: Path,
+    *,
+    bindings: Mapping[str, Any] | None = None,
+    role: str = "",
+    dataset_lookup: DatasetLookup | None = None,
 ) -> Any:
     """Resolve typed input identity while retaining output references as logical values."""
     if isinstance(value, Mapping):
@@ -10481,26 +10567,32 @@ def _identity_values(
             digest, size = _bound_path_fingerprint(path, (bindings or {}).get(role), role)
             return {"file": {"sha256": digest, "size_bytes": size}}
         if set(value) == {"dataset"}:
-            configured = str(value["dataset"])
-            reference = configured if configured.startswith("dataset:") else f"dataset:{configured}"
-            registry_path = os.environ.get(
-                "LAMBDAFORGE_DATASET_REGISTRY", DatasetRegistry.project_path(source_dir)
+            selector = dataset_reference(value["dataset"]).selector
+            content_id = (
+                dataset_lookup(selector)
+                if dataset_lookup is not None
+                else registered_dataset_id(source_dir, selector)
             )
-            parsed = DatasetReference.parse(reference)
-            record = DatasetRegistry(registry_path).get(parsed.selector)
-            return {
-                "dataset": record.key,
-                "content_id": record.dataset_id,
-            }
+            return {"dataset": selector, "content_id": content_id}
         return {
             str(key): _identity_values(
-                item, source_dir, bindings=bindings, role=f"{role}.{key}" if role else str(key)
+                item,
+                source_dir,
+                bindings=bindings,
+                role=f"{role}.{key}" if role else str(key),
+                dataset_lookup=dataset_lookup,
             )
             for key, item in value.items()
         }
     if isinstance(value, list | tuple):
         return [
-            _identity_values(item, source_dir, bindings=bindings, role=f"{role}[{index}]")
+            _identity_values(
+                item,
+                source_dir,
+                bindings=bindings,
+                role=f"{role}[{index}]",
+                dataset_lookup=dataset_lookup,
+            )
             for index, item in enumerate(value)
         ]
     return value

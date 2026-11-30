@@ -326,6 +326,101 @@ def test_peer_startup_blocks_a_second_cold_baseline_and_exploration():
     assert shared.provisional_headroom_bytes == 20 * GIB
 
 
+def test_waiting_study_first_launch_reuses_same_candidate_after_orphan_reconciliation(
+    tmp_path, monkeypatch
+):
+    from lambdaforge.controlplane.ProcessIdentity import ProcessIdentity
+    from lambdaforge.controlplane.ProcessSupervisor import ProcessSupervisor
+    from lambdaforge.execution import ResourceRequest
+    from lambdaforge.runtime.GPUObservation import GPUObservationCache
+    from lambdaforge.runtime.SharedGPUAdmission import reconcile_gpu_commitments, shared_gpu_launch
+    from lambdaforge.work import runner
+
+    root, jobs = tmp_path / "coord", tmp_path / "jobs"
+    jobs.mkdir()
+    monkeypatch.setenv("LAMBDAFORGE_JOB_ID", "job-deleted")
+    shared_gpu_launch(
+        root,
+        "GPU-test",
+        lambda: "old",
+        stagger_seconds=0,
+        startup_bytes=79 * GIB,
+        metadata={"job_state_path": str(jobs / "job-deleted/state.json"), "study": "old"},
+    )
+    monkeypatch.setenv("LAMBDAFORGE_JOB_ID", "job-waiting")
+    monkeypatch.setenv("LAMBDAFORGE_GPU_ADMISSION_ROOT", str(root))
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "GPU-test")
+    monkeypatch.setattr(runner, "_GPU_BOUND_IDENTITIES", {})
+    monkeypatch.setattr(runner, "_GPU_LAUNCH_STAGGER_SECONDS", 0)
+    monkeypatch.setattr(
+        ProcessIdentity,
+        "storage_status",
+        lambda self: "dead" if self.job_id == "job-deleted" else "alive",
+    )
+    markers = [({}, [{"pid": 35}])]
+    monkeypatch.setattr(ProcessSupervisor, "_process_markers", lambda: markers[0])
+    monkeypatch.setattr(GPUObservationCache, "__init__", lambda self: None)
+    monkeypatch.setattr(
+        GPUObservationCache,
+        "read",
+        lambda *args, **kwargs: {
+            "quality": "measured",
+            "devices": [
+                {
+                    "uuid": "GPU-test",
+                    "quality": "measured",
+                    "free_bytes": 79 * GIB,
+                    "total_bytes": 80 * GIB,
+                    "processes": [],
+                }
+            ],
+        },
+    )
+    monkeypatch.setattr(
+        "lambdaforge.runtime.HostObservation.observe_host",
+        lambda: {"effective_available_bytes": 1000},
+    )
+    dispatched = []
+
+    class Pool:
+        def __init__(self, **kwargs):
+            pass
+
+        def submit(self, target, specification):
+            dispatched.append(specification)
+            return "first-future"
+
+    monkeypatch.setattr(runner, "ProcessPoolExecutor", Pool)
+    queued = {"trial_index": 4, "execution_id": "execution-same"}
+    candidate = CandidateResourceAction(
+        "cold", queued, 1.0, prediction("cold", 20 * GIB, lower_bound=0)
+    )
+    model = ResourceDemandModel()
+    planner = GPUPlacementPlanner(model)
+    device = gpu()
+    admitted, _ = planner.place([candidate], [device], max_launches=1)
+    options = dict(
+        token="GPU-test",
+        slot=0,
+        resources=ResourceRequest(gpu_count=1),
+        action=candidate,
+        device=device,
+        model=model,
+        planner=planner,
+        decision=admitted[0],
+        devices=(device,),
+    )
+    assert runner._launch_gpu_run(queued, **options) is None and not dispatched
+    assert queued["resource_launch_block"] == "peer-startup-future-envelope-headroom"
+    assert queued["resource_launch_reservations"][0]["job"] == "job-deleted"
+    markers[0] = ({}, [])
+    assert reconcile_gpu_commitments(jobs, root=root, apply=True)["removed"] == 1
+    markers[0] = ({}, [{"pid": 35}])
+    started = runner._launch_gpu_run(queued, **options)
+    assert started and started[0] == "first-future"
+    assert dispatched == [queued] and queued["execution_id"] == "execution-same"
+
+
 def test_native_shared_launch_accepts_path_metadata_without_losing_returned_future(
     tmp_path, monkeypatch
 ):

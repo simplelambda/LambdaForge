@@ -9,6 +9,182 @@ El punto de partida y las pruebas históricas de 0.18.0 se conservan como tales;
 no cambia los requisitos pendientes ni habilita mutaciones científicas no soportadas.
 No se ha modificado WISDOM, iniciado trabajos en clusters ni cambiado evidencia científica.
 
+## Borrado de Works remotos terminales
+
+Vista previa y aplicación usan el colector nativo y una sonda de lectura del intérprete.
+Un puntero roto no prueba ausencia ni autoriza eliminar el historial. Las pruebas locales
+reproducen un prefijo Python obsoleto y comprueban diagnóstico CLI, alternativa, retención
+y locks. El wheel 0.19.0 se construye sin red; queda incorporar el wheel y su recibo en
+AIStudio. No se ha desplegado ni probado el borrado en un clúster real.
+
+## Reconciliación de reservas de GPU compartidas
+
+Vista previa y aplicación bajo el bloqueo nativo de cada GPU. El borrado conserva la evidencia
+si la propiedad no se puede resolver; el coordinador que espera vuelve a sondear el registro.
+Verificado con fixtures desechables, sin mutaciones ni relanzamientos en clúster.
+
+## Entrenamiento reanudable y diagnósticos portables
+
+Referencias atómicas a checkpoints verificados, con último estado y mejor modelo PyTorch por
+separado. Reanudación exacta por época comprobada en CPU; no se certifica recuperación a mitad
+de época ni determinismo GPU/multinodo. Las decisiones JTT versionadas reanudan un protocolo
+exacto y retienen el último candidato aceptado. Diagnósticos por grupos y bosques portables
+preservan la evidencia original. No se ha migrado WISDOM ni lanzado trabajos de clúster.
+
+## Validación cruzada agrupada y contratos de etiquetas
+
+Planes de folds inmutables ligados al índice, cobertura óptima con balanceo acotado, planes
+internos reutilizables y OOF con membresía exacta dentro de Work. Métricas multietiqueta con
+máscara, BCE/MSE ponderadas y JTT con callbacks que solo reciben IDs de entrenamiento. No
+se distribuyen folds como Jobs ni se migra WISDOM. JTT admite reinicio y continuación; el
+proyecto elige el checkpoint inicial de la continuación y controla su aceptación por validación.
+Se añaden medoides y acuerdo de vecindarios con soporte explícito.
+
+## Dependencias nativas ResultInput — alcance en el mismo clúster
+
+Planificación y retry fijan la evidencia de ejecuciones finalizadas con metadatos del proveedor.
+El consumidor reutiliza archivos del mismo clúster por Run/Attempt y los verifica al leerlos;
+la retención protege sus fuentes. La promoción de importados verifica el recibo y la evidencia
+original. Si no hay copia verificada en el destino, se diagnostica antes del envío. Quedan
+pendientes la transferencia selectiva remota y la aprobación de relay para artefactos de
+resultados. Las pruebas usan fixtures desechables, no los clústeres reales.
+
+## Captura SSH completa e inventario Conda compacto — 2026-11-18
+
+Se sustituye la terminación por flags ready/exit/closed por dos lectores ChannelFile binarios
+concurrentes hasta EOF real. Se inspeccionaron APIs de Paramiko 5.0 instalado, sin instalar nada.
+Cola acotada y límite conjunto configurable de 64 MiB; exceso, ausencia de código, timeout o
+desconexión generan fallo con salida parcial, nunca JSON truncado como éxito ni repetición
+automática. Se decodifica UTF-8 tras capturar bytes. Inventario Conda parsea registros regulares
+en remoto y proyecta solo name/version/build/build_string/channel/base_url/subdir; no transfiere
+files/paths_data. Conserva identidad exacta, duplicados/ausentes/no gestionados y distingue
+metadata instalada malformada, JSON de protocolo inválido y discrepancia real. Sin cambiar
+identidades de entorno/dependencia ni publicación de readiness.
+
+Verificación: **155 passed, 1 skipped en 85,38 s** entre transporte, paquetes/herramientas nativas,
+bibliotecas, publicación y capas; pasada final focalizada **112 passed, 1 skipped en 6,58 s**.
+El skip requiere Paramiko en el venv de tests, donde no se instaló. Canales sintéticos cubren
+estado/cierre temprano, EOF retrasado, saturación simultánea, más de 16 MiB por salida con hashes/
+bytes exactos, Unicode, límites, falta de estado y sin replay. Subprocesos reales proyectan metadata
+válida de más de 6 MiB a menos de 11 KB y rechazan corrupción/drift. Pasan Ruff lint/format,
+mypy en seis archivos de fuente/regresión y whitespace. Mypy sobre el archivo compartido antiguo
+de secure-cluster muestra sus dos errores previos no relacionados (interfaz/Path opcional), sin
+ocultarlos ni ampliar esta corrección para modificarlos.
+
+Aceptación autorizada de solo lectura en ctgpgpu16 usando checkout actual, fábrica/transporte
+públicos y entorno WISDOM: run sintético exit 0, stderr vacío, **6.163.983 bytes esperados/recibidos**,
+igualdad exacta y SHA-256 `43ff4ccd55abfac222addd508987c8d4f11fab592216e1de927dbdba3ea4a98e`.
+Dry-run/preview nativo de zinc: resumable=false, `No provider execution was admitted.` Es planificación
+de preparación, no verificación completa del entorno ni recuperación científica. Sin lanzar/cancelar
+Jobs, modificar WISDOM/datos, borrar/resellar prefijos ni instalar paquetes remotos. Las dependencias
+válidas siguen reutilizables tras verificación normal; el investigador ejecuta su retry con el
+controlador actualizado. Sin aumentar versión ni certificar todos los bytes del entorno real.
+
+## Concurrencia revisada en recuperación nativa de Studies — 2026-11-18
+
+`study-concurrency-v1` permite revisar max_parallel/runs_per_gpu en recuperación fija/repetida/
+adaptativa, con aprobación operativa separada y el mismo ciclo nativo CLI/consola. Solo estos dos
+campos (incluidas copias en search adaptativo) usan valores del origen resuelto al comparar huella;
+el dispatcher recibe los efectivos. Identidades nuevas y presupuestos/retry científicos siguen
+iguales. Execution/Run/Attempt originales no se reescriben; historial, Job y telemetría auditan
+política aprobada. Campos omitidos heredan lo anterior, auto explícito se revisa e historial corrupto
+falla. Etiquetas implícitas de YAML staged conservan origen/namespace de seeds. El worker debe
+acreditar contrato nuevo; no se parchean entornos históricos.
+
+Preview/apply conserva Execution exacta, usa metadata, dos aprobaciones, hash YAML, terminalidad/
+propiedad y referencias GC. La inspección sin configuración explícita puede explicar una receta
+editada incompatible, pero apply la rechaza; elegirla explícitamente falla ya en preview. Sin
+excluir toda execution ni argumentos científicos del Work.
+
+Verificación: **130 passed, 2 skipped en 151,53 s** entre recuperación fija/adaptativa/Work único,
+guardas, servicios y consola; skips excluyen guardas individuales en recuperación secuencial.
+Adiciones finales: **22 passed en 11,78 s**, con el caso lento 8x4 deseleccionado en esa pasada.
+El fixture 8x4 usa dispatcher CPU real: conserva once éxitos, reintenta un fallo y ejecuta veinte
+celdas pendientes; termina 32 Runs / 33 Attempts físicos y mide dos procesos solapados y telemetría
+efectiva. Comprobación final de bytes del árbol Run completo (también checkpoints exitosos) y
+auditoría: **7 passed en 21,68 s**. Rechaza modelo/entrada/dataset, seeds/grid/objetivo/productos/presupuestos y
+requiere aprobación de código independiente. Cubre retry encadenado, historial alterado, YAML
+renombrado, worker antiguo, preview de solo lectura y envío público interceptado. Pasan Ruff
+lint/format, mypy en trece archivos Python y whitespace. Sin GPU reales, cambios WISDOM/cluster,
+ni afirmación de estado terminal actual, memoria remota o equivalencia científica del consumidor.
+El investigador conserva la receta científica original, revisa tras terminalidad confirmada y
+aprueba cualquier recuperación real. Sin aumentar versión.
+
+## Verificación/publicación de entorno interrumpida — 2026-11-18
+
+Verificación conserva fase/argv, código, salida acotada/redactada y causa de transporte. Sin estado
+Paramiko se informa terminación desconocida; negativos reales de subproceso local siguen siendo
+señales. SSH por contraseña drena ambas salidas y comprueba sesión/autenticación antes de una
+operación nueva, sin repetir comandos inciertos. OpenSSH 255 es resultado remoto no confirmado;
+timeouts conservan salida parcial. Sin `is None` sobre literales de versión. Work CPU propaga su
+requisito de cero GPU a preparación/resolución: ni wrapper GPU ni asignación CUDA solo por wheel
+CUDA. Works GPU mantienen comprobaciones con concesiones del proveedor. Se conservan ambos
+órdenes de importación nativa, bibliotecas realmente cargadas e inventarios/herramientas exactos.
+
+Repair nativo reconoce reservas de publicación interrumpidas: muerte del controlador, ausencia
+de instaladores, CAS de propietario/readiness y auditoría bajo lock GC, sin cambiar bytes de
+prefijos/dependencias. Un release fallido no elimina owner.json dejando publication.json sin dueño.
+Los informes conservan interrupted/non-ready; GC no descarta automáticamente reservas inciertas.
+`clean --environment` repetible selecciona prefijos exactos respetando referencias activas y de
+recuperación. Sin inventario instalado autoritativo completo se usa limpieza/reconstrucción,
+no sellado en el sitio ni recibos inventados. La reconstrucción normal vuelve a verificar todo.
+
+Verificación conjunta: **227 passed, 1 skipped en 105,27 s** entre entornos/almacenamiento/SSH,
+herramientas nativas, propietarios huérfanos y proveedores; el skip requiere Paramiko opcional,
+no instalado. Verificación final de publicación/capas/bibliotecas/proveedores: **70 passed en
+126,72 s**, dos casos CUDA real omitidos; transporte final: **44 passed en 2,56 s**, skip Paramiko.
+Pasan Ruff lint/format, mypy en 16 archivos Python y revisión de whitespace. Fixtures
+incluyen Torch/SciPy CPU en ambos órdenes, conflictos sintéticos ABI, wheels mínimos locales,
+timeouts reales y colector nativo transportado/CLI con preview/apply en temporales.
+Sin descargas de dependencias, cambios WISDOM/datos, conexiones SSH, reparación/limpieza de
+prefijos reales, bootstrap ni envío científico. El log indicado no existe en esta ruta local;
+el estado de salida original sigue sin demostrarse. No acredita el prefijo remoto ni la próxima
+preparación real: actualizar LF y revisar/aprobar explícitamente los planes antes de aplicar.
+
+## Lectura del estado de predecesores en cola — 2026-11-17
+
+La línea 294 del helper generado de la captura corresponde exactamente a decodificar sin control
+el state.json de un Job anterior, no el YAML enviado. ExecutionQueue centraliza ahora el
+descubrimiento y ExecutionQueueService envía esa misma fuente. Estado vacío/truncado/no objeto
+solo admite alternativa mediante propiedad exacta de la solicitud nativa; el predecesor sigue
+desconocido y bloqueando. Propiedad no verificable rechaza con Job/rutas sin crear admisión.
+Lecturas acotadas, archivos regulares y no-follow mantienen rechazo de rutas inseguras/tamaños
+excesivos. La vista explica estado ilegible sin mostrar su contenido ni leer archivos científicos.
+
+Verificación: **42 pruebas nativas de cola en 37,05 s**, más **3 de consola en 6,62 s**; pasan Ruff
+lint/format, mypy en los tres archivos Python y revisión de whitespace. Fixtures ejecutan el helper
+real en subproceso local con destinos etiquetados SSH: sin conexión/inspección SSH, cambios en
+colas remotas ni Jobs científicos. La imagen no identifica por sí sola el Job/causa original del
+archivo dañado. Sin aumentar versión ni alterar WISDOM/datos/entornos activos.
+
+## Recuperación con guardas de asignación en Work único — 2026-11-15
+
+API pública `RecoveryAllocationGuard` para techos enteros positivos declarados en `Work.run()`.
+Solo recuperación de Work único/sin seeds permite aumentarlos: sin heurísticas por nombre,
+exclusión genérica, cambio de umbrales físicos ni identidad nueva. El snapshot original conserva
+valores de identidad y los efectivos revisados llegan a Work.run/self.config. Execution/Run/
+Attempt/checkpoints originales permanecen inmutables; metadata de aprobación, historial nativo y
+request/terminación del Attempt registran ambos valores, motivo, código y recursos. Una guarda ya
+aceptada no puede reducirse después. Reconocer código y aprobar cambios operativos son pasos
+independientes. CLI y Recover Work comparten servicio; consola muestra diferencias y limpia
+aprobación al revalidar. El worker preparado debe acreditar `single-allocation-guard-v1`.
+
+Fixtures nativos locales conservan 168 archivos pequeños registrados sin rehacer productores
+compatibles; comprueban argumentos efectivos, auditoría de código/aprobación/recursos, Attempts
+sucesivos, rechazo de cambios de dataset/archivo/física/publicación y hashes al acceder. Apply
+público intercepta solo el lanzamiento de SubmissionWorker; metadata y ejecución de Work son reales.
+No acredita los 168 payloads reales ni física de WISDOM. Inspección de fuente en lectura confirma
+la firma `physics_maximum_voxels: int` y YAML 8000000, no equivalencia científica de cualquier
+revisión. Sin modificar/recuperar WISDOM/datos, entornos, Jobs ni checkpoints remotos. El consumidor
+debe añadir la declaración y desplegar LF actual; hace falta revisión/aprobación del investigador
+antes de aplicar la recuperación real documentada en el Manual.
+
+Verificación: **178 passed, 2 skipped en 142,79 s** entre guardas, recuperación de Work único/
+compuesto, fija/adaptativa, entradas staged/cadenas, CLI/servicio Job y consola. Los dos skips
+excluyen expresamente guardas en recuperación secuencial. Pasan Ruff lint/format, mypy sobre 17
+archivos Python modificados y `git diff --check`. Fixtures locales desechables: sin recuperación
+real, despliegue remoto ni validación de payloads científicos.
+
 ## Resolución de bibliotecas del entorno seleccionado — 2026-11-14
 
 Conda gestionado vincula `native-prefix-libraries-v1` al prefijo de dependencias, también para
@@ -246,6 +422,16 @@ ese intérprete. Bootstrap y Work conservan checks comunes de VCS, inventario, A
 identidades. Sin variables forzadas de distutils, degradar dependencias ni reescribir caché.
 Regresiones de import real setuptools sin pip, pins/builds locales, metadata corrupta y preflight
 fallido que no queda validado. No se ejecutó bootstrap remoto, reinstalación SLAE ni ciencia real.
+
+## Runtimes Conda aislados — 2026-11-20
+
+Con `manager="conda"` los entornos de herramientas usan el planificador nativo Linux, publicación
+en el prefijo definitivo, inventario exacto, bindings de Job y leases de almacenamiento. Un fixture
+desechable y fijado por hash aprovisiona con micromamba real un paquete sin Python, ejecuta su
+binario y lee sus datos desde un Work, y verifica reutilización y procedencia. El backend Python
+sigue funcionando sin cambios de declaración. La prueba licenciada de Rosetta no se ejecutó;
+queda por verificar el aprovisionamiento real en el destino y el adaptador VC0 de WISDOM. El
+Manual §4.5 describe el contrato y cómo ejecutar la prueba optativa.
 
 ## Runtimes científicos aislados — 2026-11-07
 

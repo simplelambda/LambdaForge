@@ -6,11 +6,12 @@ from typing import Any
 
 from textual.widgets import DataTable, Static
 
-from lambdaforge.tui.screens.Base import DataScreen, EntitySelected
+from lambdaforge.tui.screens.Base import EntitySelected
+from lambdaforge.tui.screens.DeletableDataScreen import MARK_COLUMN, DeletableDataScreen
 from lambdaforge.tui.viewmodels import entity_key, operational_detail, operational_label
 
 
-class WorkScreen(DataScreen):
+class WorkScreen(DeletableDataScreen):
     """Present semantic Work executions separately from low-level Jobs."""
 
     TITLE = "Work · executions, Attempts, Jobs and logs"
@@ -24,6 +25,9 @@ class WorkScreen(DataScreen):
     def on_mount(self) -> None:
         super().on_mount()
         self.set_interval(2.0, self._refresh_visible)
+
+    def deletion_rows(self) -> list[dict[str, Any]]:
+        return self.filter_items(self._items(self.last_success))
 
     def _refresh_visible(self) -> None:
         if self.display and self.app.screen is self.app.screen_stack[0]:
@@ -44,10 +48,12 @@ class WorkScreen(DataScreen):
     def populate(self, table: DataTable[Any], value: Any) -> None:
         self._rendering = True
         table.clear(columns=True)
+        table.add_column("✓", key=MARK_COLUMN, width=2)
         table.add_columns("Work", "Cluster", "State", "Health", "Attempt", "Progress")
         items = self.filter_items(self._items(value))
         for index, item in enumerate(items):
             table.add_row(
+                self.mark_cell(self.deletion_key(item)),
                 str(item.get("name", "-")),
                 str(item.get("cluster", "local")),
                 str(item.get("state", "unknown")),
@@ -64,6 +70,7 @@ class WorkScreen(DataScreen):
             table.move_cursor(row=row)
             self._selected_key = self._key(items[row])
         self._rendering = False
+        self.sync_marks()
         self.query_one("#screen-detail", Static).update(self.detail(row))
 
     def detail(self, row: int) -> str:

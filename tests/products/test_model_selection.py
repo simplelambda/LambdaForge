@@ -270,3 +270,46 @@ def test_native_work_snapshot_is_selected_without_confusing_last_epoch(
     registry = ProductRegistry(tmp_path / "durable-products")
     registry.publish(selected.product, files=dict(selected.sources), apply=True)
     assert json.loads(registry.artifact_path("native-selected", "model-1").read_text())["seed"] == 2
+
+
+def test_products_select_verifies_portable_import_roots(tmp_path, monkeypatch):
+    from lambdaforge.cli.CommandLineInterface import CommandLineInterface
+    from lambdaforge.work import ResultStore, WorkConfig, WorkRunner
+
+    monkeypatch.chdir(tmp_path)
+    source = tmp_path / "scored.yaml"
+    source.write_text(
+        "name: scored\nrun: tests.work_cases.ScoredModelSnapshotWork\n"
+        "seeds: [1, 2]\nresources: {cpu: 1, memory: 128MiB}\n"
+    )
+    original = WorkRunner().run(WorkConfig.from_yaml(source))
+    source_store = ResultStore(original.execution_dir.parent.parent)
+    exported = source_store.export(original.execution_id, tmp_path / "exports")
+    imported = ResultStore(tmp_path / "imported")
+    imported.import_export(exported["path"], apply=True, product_root=tmp_path / "no-products")
+    directory = imported.execution_directory(original.execution_id)
+    assert directory.name == "execution" and directory.parent.name == "portable"
+    policy = tmp_path / "policy.yaml"
+    policy.write_text("rank_by: score\n")
+    products = tmp_path / "published"
+    args = [
+        "products", "select", original.execution_id, "--name", "from-import",
+        "--contract", "example/model-snapshot:v1", "--policy", str(policy),
+        "--results-root", str(imported.root), "--root", str(products), "--json",
+    ]
+    assert CommandLineInterface.main(args) == 0
+    assert CommandLineInterface.main([*args, "--apply"]) == 0
+    assert ProductRegistry(products).show("from-import").payload["models"][0]["seed"] == 2
+    selected_artifact = imported.model_selection(
+        original.execution_id, SelectionPolicy("score"), name="check", contract="example/check:v1"
+    ).sources[0][1]
+    replacement = tmp_path / "elsewhere"
+    selected_artifact.rename(replacement)
+    selected_artifact.symlink_to(replacement)
+    with pytest.raises(ValueError, match="unsafe or symbolic"):
+        imported.model_selection(
+            original.execution_id,
+            SelectionPolicy("score"),
+            name="check",
+            contract="example/check:v1",
+        )

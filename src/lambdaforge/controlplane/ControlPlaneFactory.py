@@ -29,21 +29,46 @@ class ControlPlaneFactory:
         self._transport_lock = Lock()
 
     @staticmethod
-    def reader_command(profile: ClusterProfile, *, preferred: str | None = None) -> tuple[str, ...]:
-        """Read-only interpreter selection, without site GPU claims or activation side effects."""
+    def reader_command(
+        profile: ClusterProfile,
+        *,
+        preferred: str | None = None,
+        require_framework: bool = False,
+    ) -> tuple[str, ...]:
+        """Select a metadata interpreter without GPU claims or environment activation.
+
+        Dependency placement may require the native product/result APIs. In that mode,
+        probe candidates before executing the requested operation; an executable file alone
+        does not prove a relocated Python prefix or its framework imports are usable.
+        Failed operations are never retried under another interpreter.
+        """
         if profile.transport == "local":
             return (preferred or sys.executable,)
         assert profile.storage is not None
         choose = """
-preferred=$1; fallback=$2; pointer=$3; shift 3
-if [ "$preferred" != '-' ] && command -v "$preferred" >/dev/null 2>&1; then
+preferred=$1; fallback=$2; pointer=$3; probe=$4; shift 4
+usable() {
+ command -v "$1" >/dev/null 2>&1 || return 1
+ [ "$probe" = '-' ] || "$1" -B -c "$probe" </dev/null >/dev/null 2>&1
+}
+if [ "$preferred" != '-' ] && usable "$preferred"; then
  exec "$preferred" "$@"
 fi
 if [ -r "$pointer" ]; then
  IFS= read -r active < "$pointer"
- if [ -x "$active" ]; then exec "$active" "$@"; fi
+ if [ -n "$active" ] && [ "$active" != "$preferred" ] && usable "$active"; then
+  exec "$active" "$@"
+ fi
 fi
-exec "$fallback" "$@"
+if [ "$probe" = '-' ]; then exec "$fallback" "$@"; fi
+if [ "$fallback" != "$preferred" ] && [ "$fallback" != "${active:-}" ] && usable "$fallback"; then
+ exec "$fallback" "$@"
+fi
+printf '%s\n' \
+ 'No usable Python with the native LambdaForge product/result APIs.' \
+ 'Check the configured cluster Python or explicitly repair its managed environment.' \
+ 'No dependency operation was executed.' >&2
+exit 78
 """
         return (
             "sh",
@@ -53,6 +78,13 @@ exec "$fallback" "$@"
             preferred or "-",
             profile.python,
             str(PurePosixPath(profile.storage.state_root) / "active-environment"),
+            (
+                "import encodings; "
+                "from lambdaforge.products import ProductRegistry, ProductBundle; "
+                "from lambdaforge.work import ResultStore"
+                if require_framework
+                else "-"
+            ),
         )
 
     def transport(self, profile: ClusterProfile) -> Transport:

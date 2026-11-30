@@ -133,8 +133,21 @@ def select_models(
     Fleet paths outside this exact local Execution are deliberately rejected until attested import.
     """
     root = execution_dir.absolute()
-    if root.resolve() != root or root.name != source.get("execution_id") or not root.is_dir():
+    imported = (
+        root.name == "execution"
+        and root.parent.name == "portable"
+        and root.parent.parent.name == source.get("execution_id")
+    )
+    if (
+        root.resolve() != root
+        or not root.is_dir()
+        or (root.name != source.get("execution_id") and not imported)
+    ):
         raise ValueError("Model selection requires its exact non-symbolic owned Execution root.")
+    if imported:
+        from lambdaforge.work.StudyImport import verified_selection_source
+
+        source = verified_selection_source(root, source)
     latest: dict[tuple[str, str, str, bytes], Mapping[str, Any]] = {}
     for row in source.get("runs", ()):
         if (
@@ -243,6 +256,10 @@ def select_models(
     inputs = {}
     for ordinal, (row, artifact, group) in enumerate(selected, 1):
         attempt = Path(str(row.get("run_dir", ""))).absolute()
+        if imported:
+            from lambdaforge.work.result_projection import attempt_path
+
+            attempt = attempt_path(root, row)
         expected = root / "runs" / row["run_id"] / "attempts" / str(row.get("attempt_id", ""))
         if (
             not re.fullmatch(r"[A-Za-z0-9_-]+", row["run_id"])

@@ -64,8 +64,10 @@ class FakeStream:
         self.value = value
         self.channel = FakeChannel()
 
-    def read(self) -> bytes:
-        return self.value
+    def read(self, size: int = -1) -> bytes:
+        selected = self.value if size < 0 else self.value[:size]
+        self.value = self.value[len(selected) :]
+        return selected
 
 
 class FakeSftp:

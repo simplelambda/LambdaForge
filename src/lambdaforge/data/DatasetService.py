@@ -8,9 +8,10 @@ import json
 import os
 import shlex
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import uuid4
@@ -18,6 +19,7 @@ from uuid import uuid4
 from lambdaforge.controlplane.ClusterCatalog import ClusterCatalog
 from lambdaforge.controlplane.ControlPlaneFactory import ControlPlaneFactory
 from lambdaforge.controlplane.JobService import JobService
+from lambdaforge.controlplane.SecretRedactor import SecretRedactor
 from lambdaforge.data.ClassificationDatasetProfiler import ClassificationDatasetProfiler
 from lambdaforge.data.DatasetDeletionPlan import DatasetDeletionPlan
 from lambdaforge.data.DatasetMaterializationPlan import DatasetMaterializationPlan
@@ -260,6 +262,12 @@ class DatasetService:
         if len(matches) == 1:
             return matches[0]
         if len(matches) > 1:
+            if "@" in selector:
+                content_ids = ", ".join(sorted(record.dataset_id for record in matches))
+                raise UnsafeDatasetOperationError(
+                    f"Dataset {selector!r} has conflicting immutable identities: {content_ids}. "
+                    "Inspect 'lf datasets list --all' and use '--on CLUSTER' to check a target."
+                )
             raise AmbiguousDatasetVersionError(
                 selector, tuple(sorted(record.version for record in matches))
             )
@@ -270,6 +278,53 @@ class DatasetService:
                 "Retry with an explicit '--on CLUSTER' after restoring connectivity."
             )
         raise UnknownDatasetError(selector, tuple(record.key for record in self.registry.records()))
+
+    @classmethod
+    def work_input_lookup(
+        cls,
+        source: str | Path,
+        *,
+        cluster: str | None = None,
+        clusters: ClusterCatalog | None = None,
+        factory: ControlPlaneFactory | None = None,
+        catalog_path: str | Path | None = None,
+    ) -> Callable[[str], str]:
+        """Resolve project input IDs read-only, with exact placement on a selected target."""
+        from lambdaforge.ProjectContext import ProjectContext
+        from lambdaforge.work.dataset_inputs import dataset_registry
+
+        source_dir = Path(source).expanduser().resolve().parent
+
+        @cache
+        def service_for_source() -> DatasetService:
+            return cls(
+                dataset_registry(source_dir),
+                clusters
+                or ClusterCatalog.load(catalog_path, project=ProjectContext.discover(source_dir)),
+                factory,
+            )
+
+        @cache
+        def lookup(selector: str) -> str:
+            service = service_for_source()
+            if cluster is None:
+                return service.show(selector).dataset_id
+            try:
+                resolution = service.resolve_placement(selector, cluster)
+            except UnknownDatasetError as error:
+                raise DatasetResolutionError(
+                    f"Dataset {selector!r} is not registered on {cluster!r}. "
+                    "If it was published on another cluster, replicate it to this target; "
+                    "inspect with 'lf datasets list --all'."
+                ) from error
+            if resolution.state is not DatasetPlacementState.AVAILABLE:
+                raise DatasetResolutionError(
+                    f"Dataset {selector!r} on {cluster!r}: {resolution.state.value}. "
+                    + resolution.reason
+                )
+            return resolution.record.dataset_id
+
+        return lookup
 
     def describe(self, selector: str, *, cluster: str | None = None) -> dict[str, Any]:
         """Describe cached logical state or one freshly reconciled target placement."""
@@ -600,13 +655,20 @@ class DatasetService:
         *,
         cluster: str | None = None,
         partitions: Mapping[str, str] | None = None,
+        query: str = "",
+        filters: builtins.list[dict[str, Any]] | None = None,
+        facets: bool = False,
         offset: int = 0,
         limit: int = 100,
     ) -> dict[str, Any]:
         """Inspect a bounded page of logical members on the selected placement."""
         _, placement = self._physical_placement(selector, cluster)
         options = json.dumps(
-            {"partitions": dict(partitions or {}), "offset": offset, "limit": limit},
+            {
+                "partitions": dict(partitions or {}), "query": query,
+                "filters": filters, "facets": facets,
+                "offset": offset, "limit": limit,
+            },
             separators=(",", ":"),
         )
         return self._operation(placement.cluster, "members", placement.root, options)
@@ -710,6 +772,7 @@ class DatasetService:
         apply: bool = False,
         content_id: str | None = None,
         expected_root: str | None = None,
+        expected_action: str | None = None,
     ) -> DatasetDeletionPlan:
         """Preview or converge deletion of one exact manifest-backed managed placement."""
         resolution = (
@@ -761,6 +824,8 @@ class DatasetService:
             except Exception as error:
                 reasons.append(f"Current placement size could not be inspected: {error}")
         safe = not reasons
+        if expected_action is not None and action != expected_action:
+            raise UnsafeDatasetOperationError("Placement changed; review the new deletion plan.")
         applied = False
         if apply:
             if not safe:
@@ -805,6 +870,48 @@ class DatasetService:
             resolution.state.value,
             consumers,
         )
+
+    def delete_many(
+        self,
+        copies: Mapping[str, Mapping[str, str]],
+        *,
+        cluster: str,
+        reviewed: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    ) -> dict[str, Any]:
+        """Apply or preview exact Dataset placements on a single explicitly chosen host."""
+        self.clusters.get(cluster)
+        if not copies or (reviewed is not None and set(reviewed) != set(copies)):
+            raise ValueError("Select the exact Dataset copies reviewed for this deletion.")
+        entries: list[dict[str, Any]] = []
+        for key, copy in copies.items():
+            try:
+                selector, identity, root = (copy[field] for field in ("dataset", "id", "root"))
+                if "@" not in selector or not identity or not root:
+                    raise ValueError("This row does not identify a registered copy on the target.")
+                scope = {"cluster": cluster, "dataset": selector, "id": identity, "root": root}
+                action = None
+                if reviewed is not None:
+                    (approved,) = reviewed[key]
+                    action = str(approved.get("action"))
+                    if dict(approved) != {**scope, "action": action}:
+                        raise UnsafeDatasetOperationError("Dataset deletion scope changed.")
+                plan = self.delete(
+                    selector,
+                    cluster=cluster,
+                    content_id=identity,
+                    expected_root=root,
+                    expected_action=action,
+                    apply=reviewed is not None,
+                )
+                if not plan.safe:
+                    raise UnsafeDatasetOperationError(" ".join(plan.reasons))
+                entries.append(
+                    {"key": key, "placements": [plan.to_dict()],
+                     "deletion_scope": [{**scope, "action": plan.action}]}
+                )
+            except Exception as error:
+                entries.append({"key": key, "error": SecretRedactor.redact(str(error))})
+        return {"applied": reviewed is not None, "items": entries}
 
     def adopt(
         self,
@@ -1907,6 +2014,8 @@ class DatasetService:
                 return DatasetOperations.members(
                     root,
                     partitions=options.get("partitions"),
+                    query=options.get("query", ""),
+                    filters=options.get("filters"), facets=options.get("facets", False),
                     offset=int(options.get("offset", 0)),
                     limit=int(options.get("limit", 100)),
                 )
@@ -1917,6 +2026,10 @@ class DatasetService:
         profile = self.clusters.get(cluster)
         assert profile.storage is not None
         transport = self.factory.transport(profile)
+        if operation in {"inspect", "member", "members", "summary"}:
+            from lambdaforge.data.DatasetMetadataReader import DatasetMetadataReader
+
+            return DatasetMetadataReader(profile, transport).read(operation, root, *arguments)
         try:
             result = transport.run(
                 (

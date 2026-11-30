@@ -47,8 +47,9 @@ class SubmissionService:
         job_id: str | None = None,
         config_sha256: str | None = None,
         execution_queue: bool = False,
+        result_dependency_pins: Mapping[str, Any] | None = None,
     ) -> JobHandle:
-        """Persist and launch preparation without blocking on the selected execution target."""
+        """Review input metadata, then persist and detach expensive preparation."""
         source = Path(config).expanduser().resolve()
         recovery_config = (metadata or {}).get("recovery_configuration")
         pin = config_sha256 or (
@@ -100,11 +101,27 @@ class SubmissionService:
             )
         # Parse and identify first so authoring errors and duplicate scientific work remain
         # immediate; expensive remote preparation still happens in the detached controller.
-        descriptor = (
-            ConfigurationDescriptor.from_path(source, input_bindings=input_bindings)
-            if input_bindings
-            else ConfigurationDescriptor.from_path(source)
+        dataset_lookup = None
+        if fleet is None and cluster != "local":
+            from lambdaforge.data.DatasetService import DatasetService
+
+            dataset_lookup = DatasetService.work_input_lookup(
+                source, cluster=cluster, clusters=self.catalog, factory=self.jobs.factory
+            )
+        from lambdaforge.controlplane.ResultDependencyPlanner import ResultDependencyPlanner
+
+        planner = ResultDependencyPlanner(
+            self.jobs,
+            cluster,
+            frozen=result_dependency_pins or (metadata or {}).get("result_dependency_pins"),
         )
+        with planner.activate():
+            descriptor = ConfigurationDescriptor.from_path(
+                source, input_bindings=input_bindings, dataset_lookup=dataset_lookup
+            )
+        if planner.frozen is not None and set(planner.snapshot) != set(planner.frozen):
+            raise ValueError("Historical dependency declarations changed after planning.")
+        planner.require_placement()
         if not allow_duplicate:
             self.jobs.refuse_active_execution(
                 descriptor.scientific_identity,
@@ -112,11 +129,15 @@ class SubmissionService:
                 name=descriptor.name,
                 source=source,
             )
-        request_resources = (
-            ResourceRequest(cpu_cores=1)
-            if selected_fleet is not None
-            else resources or ConfigurationResourceResolver.resolve(source)
-        )
+        dataset_ids = descriptor.dataset_input_ids
+        if selected_fleet is not None:
+            request_resources = ResourceRequest(cpu_cores=1)
+        else:
+            with planner.activate():
+                request_resources = resources or ConfigurationResourceResolver.resolve(
+                    source,
+                    dataset_lookup=dataset_ids.__getitem__ if dataset_ids else None,
+                )
         handle = self.jobs.reserve(
             cluster=cluster,
             resources=request_resources,
@@ -130,6 +151,7 @@ class SubmissionService:
                 **({"execution_queue_requested": True} if execution_queue else {}),
                 **({"input_bindings": dict(input_bindings)} if input_bindings else {}),
                 **dict(metadata or {}),
+                **({"result_dependency_pins": planner.snapshot} if planner.report else {}),
                 **(
                     {"pinned_scientific_identity": descriptor.scientific_identity}
                     if config_sha256 is not None or execution_queue

@@ -7,7 +7,8 @@ from typing import Any
 from textual.app import ComposeResult
 from textual.widgets import Button, DataTable, Static
 
-from lambdaforge.tui.screens.Base import DataScreen, EntitySelected
+from lambdaforge.tui.screens.Base import EntitySelected
+from lambdaforge.tui.screens.DeletableDataScreen import MARK_COLUMN, DeletableDataScreen
 from lambdaforge.tui.viewmodels import (
     entity_key,
     format_value,
@@ -17,7 +18,7 @@ from lambdaforge.tui.viewmodels import (
 )
 
 
-class StudyScreen(DataScreen):
+class StudyScreen(DeletableDataScreen):
     """Present adaptive/repeated-seed study state and censored evidence."""
 
     TITLE = "Studies · adaptive HPO, sweeps and repeated seeds"
@@ -28,9 +29,12 @@ class StudyScreen(DataScreen):
         self._selected_key: str | None = None
         self._rendering = False
 
-    def compose(self) -> ComposeResult:
+    def controls(self) -> ComposeResult:
         yield Button("Import Study…", id="studies-import", flat=True, variant="primary")
-        yield from super().compose()
+        yield from super().controls()
+
+    def deletion_rows(self) -> list[dict[str, Any]]:
+        return self.filter_items(self._studies(self.last_success))
 
     def on_mount(self) -> None:
         super().on_mount()
@@ -55,8 +59,17 @@ class StudyScreen(DataScreen):
     def populate(self, table: DataTable[Any], value: Any) -> None:
         self._rendering = True
         table.clear(columns=True)
+        table.add_column("✓", key=MARK_COLUMN, width=2)
         table.add_columns(
-            "Study", "State", "Health", "Objective", "Candidates", "Running", "Waiting", "Pruned"
+            "Study",
+            "Cluster",
+            "State",
+            "Health",
+            "Objective",
+            "Candidates",
+            "Running",
+            "Waiting",
+            "Pruned",
         )
         studies = self.filter_items(self._studies(value))
         for index, item in enumerate(studies):
@@ -65,7 +78,9 @@ class StudyScreen(DataScreen):
             counts = study.get("counts", {})
             objective = study.get("objective", {})
             table.add_row(
+                self.mark_cell(self.deletion_key(item)),
                 str(item.get("name", "-")),
+                str(item.get("cluster", "local")),
                 str(item.get("state", "unknown")) + (" · imported" if item.get("imported") else ""),
                 operational_label(item),
                 objective_display_name(objective),
@@ -83,6 +98,7 @@ class StudyScreen(DataScreen):
             table.move_cursor(row=row)
             self._selected_key = self._key(studies[row])
         self._rendering = False
+        self.sync_marks()
         self.query_one("#screen-detail", Static).update(self.detail(row))
 
     def detail(self, row: int) -> str:
@@ -154,6 +170,9 @@ class StudyScreen(DataScreen):
             status = str(current.get("status") or "monitoring")
             reason = current.get("reason")
             lines.append(f"Admission   {status}" + (f" · {reason}" if reason else ""))
+        from lambdaforge.runtime.AdmissionDiagnostics import study_admission_lines
+
+        lines.extend(study_admission_lines(study, str(item.get("state", ""))))
         if partial_leader is not None:
             partial_value = partial_leader.get("best_objective", partial_leader.get("value"))
             lines.append(

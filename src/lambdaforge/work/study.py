@@ -680,6 +680,12 @@ class StudyTelemetry:
                 {
                     "controller_telemetry_version": 2,
                     "initialization": initialization,
+                    "effective_execution": (
+                        dict(event["effective_execution"])
+                        if event.get("action") == "RECOVERY_OPERATIONAL_OVERRIDE"
+                        and isinstance(event.get("effective_execution"), Mapping)
+                        else current.get("effective_execution")
+                    ),
                     "scientific_configuration_required": isinstance(initialization, Mapping)
                     and isinstance(initialization.get("policy"), Mapping),
                     "last": dict(event),

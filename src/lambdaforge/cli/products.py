@@ -118,7 +118,7 @@ def run_product_command(arguments: Any) -> int:
     elif operation == "select":
         import yaml
 
-        from lambdaforge.products.selection import SelectionPolicy, select_models
+        from lambdaforge.products.selection import SelectionPolicy
         from lambdaforge.work import ResultStore
 
         policy_path = arguments.policy.expanduser().absolute()
@@ -132,9 +132,8 @@ def run_product_command(arguments: Any) -> int:
             yaml.safe_load(policy_path.read_text(encoding="utf-8"))
         )
         store = ResultStore(arguments.results_root)
-        selection = select_models(
-            store.select(arguments.selector),
-            store.execution_directory(arguments.selector),
+        selection = store.model_selection(
+            arguments.selector,
             policy,
             name=arguments.name,
             contract=arguments.contract,

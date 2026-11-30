@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from lambdaforge.training.orchestration.ProcessGuard import ProcessGuard
     from lambdaforge.training.orchestration.TrainingJob import TrainingJob
     from lambdaforge.training.orchestration.TrainingOrchestrator import TrainingOrchestrator
+    from lambdaforge.training.TorchCheckpoint import TorchCheckpoint, TorchResume
     from lambdaforge.training.TrainingLoggingConfig import TrainingLoggingConfig
 
 LazyExports.install(
@@ -61,6 +62,8 @@ LazyExports.install(
             "lambdaforge.training.TrainingLoggingConfig",
             "TrainingLoggingConfig",
         ),
+        "TorchCheckpoint": ("lambdaforge.training.TorchCheckpoint", "TorchCheckpoint"),
+        "TorchResume": ("lambdaforge.training.TorchCheckpoint", "TorchResume"),
     },
 )
 
@@ -79,4 +82,6 @@ __all__ = [
     "TrainingJob",
     "TrainingOrchestrator",
     "TrainingLoggingConfig",
+    "TorchCheckpoint",
+    "TorchResume",
 ]

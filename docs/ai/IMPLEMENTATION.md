@@ -11,6 +11,200 @@ Release scope: LambdaForge 0.19.0 packages the implemented foundations and opera
 The original 0.18.0 baseline and verification history below remain historical; this version bump
 does not change the pending acceptance items or enable unsupported scientific mutations.
 
+## Terminal remote Work deletion
+
+The preview and apply use the current native collector and a read-only capability probe on the
+configured host. A broken activation pointer cannot authorize absence or local history removal.
+Loopback subprocess tests inject a stale Python home and exercise the CLI diagnostic, fallback,
+retention and locks. The 0.19.0 wheel is built with the offline scientific wheel builder.
+AIStudio must consume the new wheel and its receipt; no Studio deployment or live-cluster
+deletion has been performed.
+
+## Shared GPU reservation reconciliation
+
+Native device locks protect a scoped preview/apply reconciliation and verified Job deletion.
+Retained entries explain exact ownership uncertainty; a waiting coordinator sees reclaimed
+capacity on its existing admission poll. Verified with disposable host and launch fixtures,
+not by mutating or relaunching any real cluster Job.
+
+## Resumable training and portable diagnostics
+
+Native checkpoints now support atomic named references to verified bytes. The PyTorch adapter
+uses separate latest and best references, with weights-only serialization. Exact CPU epoch
+continuation is covered; GPU/multi-host determinism and mid-epoch recovery are not claimed.
+JTT's versioned round decisions resume an exact Work protocol and keep the last accepted
+candidate. Group diagnostics preserve input assignment statuses; versioned merge forests
+restore query indices without filtering the graph again. No WISDOM migration or cluster runs.
+
+## Group-aware cross-validation and label contracts
+
+Implemented immutable index-backed fold plans, sparse exact coverage/detectable balance limits,
+optional reusable inner plans, and an OOF loop with exact membership inside ordinary Work.
+Masked multilabel metrics, native weighted BCE/MSE and training-only JTT use generic callbacks;
+dense/scientific metrics and fit/checkpoint policy remain consumer-owned. No automatic
+per-fold Job distribution or WISDOM migration. JTT exposes explicit restart and warm-start modes;
+the project selects the first-stage checkpoint and owns any validation-gated acceptance.
+Clustering now exposes medoids and tie-aware neighborhood diagnostics.
+
+## Native ResultInput dependencies — same-site scope
+
+Finalized provider metadata resolves and pins result selectors for planning and retry without
+downloading files. Work execution reuses owned same-site artifacts by exact Run/Attempt and
+verifies the selected file at read time. Managed consumers keep source evidence protected;
+portable promotion verifies the import receipt and original evidence. A missing destination
+placement is diagnosed before submission. Selective remote-to-remote transport and an approval
+flow for relay of result artifacts remain unimplemented; existing exact materializations can
+be reused. Tests use disposable fixtures, not the real clusters.
+
+## Complete password-SSH capture and compact Conda inventory — 2026-11-18
+
+Replaced the ready/exit/closed polling terminator with two concurrent binary ChannelFile readers
+that finish only on read EOF. Supported Paramiko APIs were inspected in the installed 5.0 runtime;
+no dependency installed. Bounded queues and a combined configurable 64 MiB capture ceiling avoid
+unbounded capture; overflow, missing status, timeout and disconnect produce partial-output failure,
+never truncated successful JSON or automatic replay. Byte capture precedes UTF-8 decoding, so
+characters split across chunks survive. Native inventory parses each regular owned Conda record
+remotely and projects only name/version/build/build_string/channel/base_url/subdir; files/paths_data
+are not transferred. Exact package/channel/build/subdir and missing/duplicate/unmanaged checks stay
+mandatory. Malformed installed records, invalid protocol JSON and actual inventory mismatch remain
+distinct. Environment/dependency identities and readiness publication have not changed.
+
+Verification: **155 passed, 1 skipped in 85.38 s** across transport, native packages/tools,
+libraries, final-prefix publication and layered environments; final focused pass **112 passed,
+1 skipped in 6.58 s** includes the final alias/projection/EOF checks. The skip requires Paramiko
+in the isolated test venv, not installed there. Synthetic channels cover early status/close,
+delayed EOF, simultaneous saturated streams, 16 MiB+ stdout and stderr with exact SHA/bytes,
+Unicode boundaries, capture limits, missing status and no replay. Real subprocess fixtures parse
+6-MiB+ source metadata to a <11 KB identity response and reject corruption/drift. Ruff lint/format,
+mypy on six changed source/new regression files and diff whitespace pass. Running mypy additionally
+on the older shared secure-cluster test file reports its two pre-existing unrelated interface/
+optional-path errors; they were not hidden or fixed as part of this transport change.
+
+Authorized read-only site acceptance used current checkout code through the public
+ControlPlaneFactory/PasswordSshTransport from the WISDOM environment: ctgpgpu16 synthetic run
+returned exit 0, empty stderr, **6,163,983 expected/received bytes**, exact equality and SHA-256
+`43ff4ccd55abfac222addd508987c8d4f11fab592216e1de927dbdba3ea4a98e`.
+Native zinc Job retry dry-run/metadata preview returned resumable=false and provider evidence
+`No provider execution was admitted.` This is preparation planning, not successful full native
+verification or scientific recovery. No scientific Job launched/cancelled, consumer source/data
+modified, prefix deleted/resealed or remote package installed. Existing valid dependency prefixes
+remain eligible for normal verification/reuse; researcher must run their own retry after loading
+the fixed controller transport. No version bump or claim that all environment bytes were certified.
+
+## Reviewed native Study recovery concurrency — 2026-11-18
+
+`study-concurrency-v1` permits exact reviewed max_parallel/runs_per_gpu changes in fixed,
+repeated and adaptive recovery, using existing separate operational approval and one native
+CLI/Console lifecycle. Only these two fields (including their adaptive-search copies) use the
+immutable resolved origin values for fingerprint comparison; the dispatcher receives effective
+settings. Fresh identities and scientific budgets/retry policy remain unchanged. Original
+Execution/Run/Attempt evidence stays immutable; recovery history, Job provenance and current
+telemetry record approved policy. Missing fields inherit last-approved values, explicit auto is
+reviewed, corrupt history fails. Implicit staging filename labels normalize to their origin,
+without changing seed context. Worker capability checking refuses pre-contract runtimes.
+
+Native fixture preview/apply preserves exact owned Execution and uses metadata only, separate
+code/operational approval, YAML hash pins, terminal/owner guards and recovery GC dependencies.
+Default metadata inspection can explain an incompatible edited recipe, but apply refuses it;
+explicit incompatible configuration still fails directly. No whole-policy or Work-argument waiver.
+
+Verification: **130 passed, 2 skipped in 151.53 s** in combined fixed/adaptive/single-Work,
+guard, service/Console recovery regressions; skips explicitly exclude single-Work guards in
+sequential recovery. Final additions passed **22 tests in 11.78 s**, one slow 8x4 case deselected
+in that pass. The 8x4 fixture runs the real CPU dispatcher, retains eleven successes, retries one
+failure and starts twenty pending cells, finishes exactly 32 logical Runs / 33 physical Attempts
+and measures two overlapping processes plus effective telemetry. Final full-Run-tree byte checks
+(including successful checkpoints) and recovery audit: **7 passed in 21.68 s**.
+Tests reject model/input/dataset,
+seed/grid/objective/product/budget changes and require independent code approval. Retry-of-retry,
+history tampering, renamed YAML, old-worker rejection, read-only preview and intercepted public
+submission are covered. Ruff lint/format, mypy on thirteen changed Python files and whitespace
+checks pass. No live GPU execution or WISDOM/cluster mutation; no claim about current terminal
+state, exact remote memory capacity or scientific equivalence of consumer code. Researcher must
+retain the exact original scientific YAML, review the native plan after confirmed termination,
+and approve any real recovery themselves. No version bump.
+
+## Interrupted environment verification/publication — 2026-11-18
+
+Managed verification now keeps phase/argv, exit status, bounded redacted output and transport
+cause. Missing Paramiko status raises unknown completion; true negative local subprocess statuses
+remain signals. Password SSH drains stdout/stderr together, checks cached session activity/auth
+before a new operation, and never automatically replays an uncertain command. OpenSSH exit 255 is
+reported conservatively as unconfirmed transport outcome. Timeouts preserve available output.
+Version assertions no longer compare literals with `is None`. CPU submission carries its zero-GPU
+requirement into resolution/preparation, skips GPU wrappers/CUDA allocation for CUDA-capable
+wheels, and preserves normal provider-owned GPU verification for real GPU requests. Both native
+import orders and actual loaded-library provenance remain required.
+
+Native reference repair now understands an exact interrupted publication reservation, checks
+controller death and installer absence, CAS-checks ownership/readiness under GC locking, and
+audits retirement without changing prefix/dependency bytes. Failed release cannot unlink the
+builder owner while leaving publication.json behind. Reports retain interrupted/non-ready state;
+GC never automatically discards unresolved publication ownership. Repeatable `clean --environment`
+selects exact prefixes, still protecting active/recovery references; no readiness is manufactured.
+Unsealed prefixes without complete authoritative installed evidence use targeted cleanup/rebuild,
+not in-place sealing. Normal rebuild/reuse retains full inventory/native-tool/library verification.
+
+Verification so far: **227 passed, 1 skipped in 105.27 s** in the combined environment, storage,
+transport, native-tool, orphan-owner and provider regressions; the skipped test requires optional
+Paramiko, which is not installed. Final publication/layer/library/provider verification also passed
+**70 tests in 126.72 s**, with two real-CUDA cases skipped; final transport checks passed **44 tests
+in 2.56 s**, with the optional Paramiko case skipped. Ruff lint/format, mypy on 16 touched Python
+files and diff whitespace checks pass. Fixtures
+include real CPU Torch/SciPy imports in both orders and synthetic library-origin conflicts, tiny
+local offline wheels, real timeout subprocesses and transported native collector/CLI preview/apply.
+No dependencies were downloaded, no WISDOM source/data changed, no SSH connection, real prefix
+repair/cleanup, bootstrap or scientific submission was performed. The provided controller log is
+not present at its reported local path here; the original event's exit status remains unproven.
+The tests do not attest the actual remote prefix or the next real preparation. Operator must
+update LF, review native ownership/cleanup plans and explicitly approve real retry.
+
+## Queue predecessor status decoding — 2026-11-17
+
+The screenshot's generated-helper line 294 maps exactly to unconditional decoding of a previous
+Job's state.json, not the submitted YAML. Native predecessor discovery now lives in ExecutionQueue
+and the same source is shipped by ExecutionQueueService. Empty/truncated/non-object status may
+fall back only to exact native request ownership; that predecessor stays unknown and blocking.
+Unverifiable ownership fails with Job/path diagnostics without committing admission. Bounded
+regular-file/no-follow reads preserve unsafe-path and oversized-metadata rejection. Queue views
+explain unreadable status without returning its raw contents or loading scientific files.
+
+Verification: **42 queue/domain tests passed in 37.05 s**, plus **3 Console tests in 6.62 s**;
+Ruff lint/format, mypy on the three touched Python files and diff whitespace checks pass. New
+fixtures execute the actual generated target helper in a local subprocess for SSH-labelled
+placements; no SSH connection, cluster inspection, queue mutation or scientific Job was performed.
+The corrupt status file's actual Job and origin were not independently identified from the image.
+No version bump or changes to consumer data/source or active runtime environments.
+
+## Single-Work allocation-guard recovery — 2026-11-15
+
+Added public `RecoveryAllocationGuard` declarations for explicitly named positive integer
+`Work.run()` allocation ceilings. Only single/unseeded Work recovery may increase these controls;
+no name heuristic, generic exclusion, changed physical threshold or fresh identity is authorized.
+The original authored snapshot supplies identity values, while the reviewed effective arguments
+reach Work.run/self.config. Historical Execution/Run/Attempt/checkpoints remain immutable; native
+Job approval metadata, recovery history and per-Attempt request/termination evidence record both
+values, reason, code and resources. Accepted guard floors cannot decrease on a later recovery.
+Code acknowledgement is independent of the explicit operational approval. Metadata-only CLI plans
+and Recover Work use the same service; Console shows exact differences and resets approval when
+validating a different plan. Prepared workers must advertise `single-allocation-guard-v1`.
+
+Offline native fixtures retain 168 tiny registered files without rewriting compatible producers,
+exercise approved effective arguments, separate approval/code/resource audit, repeated Attempts,
+exact dataset/file/physics/publication rejection and hash validation on access. Public apply tests
+intercept only submission-worker launch; metadata and native Work execution paths run for real.
+These are not verification of WISDOM's 168 actual payloads or physics. Read-only source inspection
+confirms its `physics_maximum_voxels: int` signature and authored 8000000 value, not scientific
+equivalence of arbitrary code changes. No WISDOM source/data, remote environment, Job or checkpoint
+was modified or recovered. Consumer must add the explicit declaration and deploy current LF;
+researcher review/approval is required before applying the real recovery documented in the Manual.
+
+Verification: **178 passed, 2 skipped in 142.79 s** across allocation-guard, single/composed,
+fixed/adaptive, staged/chained recovery, CLI/Job service and Console regressions. The two skips
+explicitly exclude allocation guards from sequential recovery. Ruff lint/format, mypy on 17
+touched Python files and `git diff --check` pass. All execution fixtures are local and disposable;
+no real recovery, remote deployment or scientific payload validation was performed.
+
 ## Selected native library resolution — 2026-11-14
 
 Managed Conda launch now binds `native-prefix-libraries-v1` to its selected dependency prefix,
@@ -326,6 +520,17 @@ identities remain unchanged; no distutils environment override, dependency downg
 rewrite is introduced. Added regressions cover real setuptools import without pip, root/local
 build pin checks, corrupt metadata and failed Work preflight not becoming verified. No remote
 bootstrap, SLAE reinstallation or scientific execution was performed for this correction.
+
+## Isolated Conda tool runtimes — 2026-11-20
+
+`manager="conda"` uses the native Linux Conda planner, definite-prefix publication, exact
+inventory verification, Job bindings and storage leases. No consumer interpreter or companion
+Python installation is required in the tool prefix. A disposable, hash-pinned fixture uses
+real micromamba to bootstrap a package with no Python, invokes its installed binary and reads
+its data from a public Work, and verifies reuse and provenance. The existing Python backend is
+unchanged. The optional licensed Rosetta smoke test was not run; target cluster provisioning
+and the WISDOM VC0 adapter remain unverified. See Manual §4.5 for the public contract and how
+to run the licensed test separately.
 
 ## Isolated scientific tool runtimes — 2026-11-07
 

@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from bisect import bisect_right
+from collections.abc import Mapping
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -52,6 +57,35 @@ class MergeTree:
         self._order = np.asarray(order, dtype=np.int64)
         self._order.setflags(write=False)
         self._starts, self._ends = starts, ends
+
+    def to_dict(self) -> dict[str, Any]:
+        """Encode the fitted hierarchy and original vertex indices, not source graph edges."""
+        return {
+            "schema": "lambdaforge-superlevel-merge-tree:1",
+            "values": self.values.tolist(),
+            "vertex_weights": self.vertex_weights.tolist(),
+            "branches": [asdict(branch) for branch in self.branches],
+            "events": [asdict(event) for event in self.events],
+            "roots": list(self.roots),
+        }
+
+    @classmethod
+    def from_dict(cls, value: Mapping[str, Any]) -> MergeTree:
+        """Validate portable events and reconstruct query indices without redoing filtration."""
+        from .portable import decode_tree
+
+        return cls(*decode_tree(value))
+
+    def save(self, path: str | Path) -> None:
+        """Write a portable JSON file atomically."""
+        from lambdaforge.work.models import atomic_json
+
+        atomic_json(Path(path), self.to_dict())
+
+    @classmethod
+    def load(cls, path: str | Path) -> MergeTree:
+        """Load a portable versioned tree (no graph or solver needed)."""
+        return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
 
     @staticmethod
     def _threshold(threshold: float) -> float:

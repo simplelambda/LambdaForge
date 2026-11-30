@@ -19,7 +19,12 @@ from packaging.version import InvalidVersion
 
 from lambdaforge.controlplane.CacheBuildLease import CacheBuildLease
 from lambdaforge.controlplane.ClusterProfile import ClusterProfile
+from lambdaforge.controlplane.EnvironmentPublication import (
+    PUBLICATION_CONTRACT,
+    EnvironmentPublication,
+)
 from lambdaforge.controlplane.ManagedEnvironmentProvider import ManagedEnvironmentProvider
+from lambdaforge.controlplane.NativeEnvironment import NativeEnvironmentPlanner
 from lambdaforge.controlplane.python_runtime import PythonRuntimePolicy
 from lambdaforge.controlplane.PythonRuntimeResolver import PythonRuntimeResolver
 from lambdaforge.controlplane.SecretRedactor import SecretRedactor
@@ -116,14 +121,36 @@ class ToolRuntimeService:
     def __init__(self, resolver: PythonRuntimeResolver | None = None) -> None:
         self.resolver = resolver or PythonRuntimeResolver()
 
-    @staticmethod
-    def plan(specs: Sequence[ToolRuntimeSpecification]) -> tuple[dict[str, Any], ...]:
-        return tuple(
-            {
+    def plan(
+        self, specs: Sequence[ToolRuntimeSpecification], transport: Transport | None = None
+    ) -> tuple[dict[str, Any], ...]:
+        platform = None
+        if transport is not None and any(spec.native for spec in specs):
+            platform = self.resolver.platform_tag(*self.resolver._platform(transport))
+        result = []
+        for spec in specs:
+            row = {
                 **spec.descriptor(),
                 "status": "declared; exact target resolution follows provisioning",
             }
-            for spec in specs
+            if spec.native:
+                if platform and spec.native.lock_platform and spec.native.lock_platform != platform:
+                    raise ValueError(f"Conda tool {spec.name!r} lock targets a different platform.")
+                row["native_environment"] = spec.native.planning_summary(platform=platform)
+                if platform:
+                    cached = self._native_planner(spec).cached_plan(
+                        spec.native, None, platform=platform
+                    )
+                    if cached:
+                        row["native_environment"] = cached.to_dict()
+                        row["status"] = "exact solve cached; verify it during provisioning"
+            result.append(row)
+        return tuple(result)
+
+    def _native_planner(self, spec: ToolRuntimeSpecification) -> NativeEnvironmentPlanner:
+        return NativeEnvironmentPlanner(
+            spec.project_root / ".lambdaforge/control/native-tool-environments",
+            self.resolver,
         )
 
     def prepare(
@@ -143,9 +170,10 @@ class ToolRuntimeService:
                 )
             try:
                 result.append(self._prepare(spec, profile, transport, retain=retain))
-            except (RuntimeError, ValueError) as error:
+            except (RuntimeError, ValueError, OSError) as error:
+                diagnostic = SecretRedactor.redact(str(error))
                 raise RuntimeError(
-                    f"Isolated tool {spec.name!r} is not ready: {error}. "
+                    f"Isolated tool {spec.name!r} is not ready: {diagnostic}. "
                     f"Review its declaration and run lf clusters bootstrap {profile.name} "
                     "--project ."
                 ) from error
@@ -171,6 +199,8 @@ class ToolRuntimeService:
                 ),
             )
         assert profile.storage is not None
+        if spec.native is not None:
+            return self._prepare_conda(spec, profile, transport, retain=retain)
         policy = PythonRuntimePolicy(
             "auto",
             profile.python,
@@ -409,6 +439,153 @@ os.rename(p,final)
                         work_dir=str(prefix),
                         python=profile.python,
                         runtime_id=runtime.runtime_id,
+                    )
+                )
+            return binding
+
+    def _prepare_conda(
+        self,
+        spec: ToolRuntimeSpecification,
+        profile: ClusterProfile,
+        transport: Transport,
+        *,
+        retain: ExitStack | None,
+    ) -> dict[str, Any]:
+        assert profile.storage is not None and spec.native is not None
+        planner = self._native_planner(spec)
+        platform = self.resolver.platform_tag(*self.resolver._platform(transport))
+        trust = TlsTrustResolver().resolve(profile, transport, host_python=profile.python)
+        plan = planner.plan(spec.native, profile, transport, None, platform=platform, trust=trust)
+        native = plan.to_dict()
+        resolution = (
+            "sha256:" + hashlib.sha256(json.dumps(native, sort_keys=True).encode()).hexdigest()
+        )
+        key = f"{PUBLICATION_CONTRACT}:{spec.contract_id}:{resolution}"
+        identity = "env-tool-" + hashlib.sha256(key.encode()).hexdigest()[:24]
+        cache = PurePosixPath(profile.storage.cache_root)
+        target = PurePosixPath(profile.storage.environment_root) / identity
+        lock = cache / f".environment-build-{identity}.lock"
+        marker = target / ".lambdaforge-environment.json"
+        self._checked(transport, ("mkdir", "-p", str(cache), profile.storage.state_root))
+        CacheBuildLease.acquire(
+            transport,
+            lock,
+            python=profile.python,
+            timeout=3600,
+            references={"environments": [identity]},
+        )
+        with CacheBuildLease.maintain(transport, lock, python=profile.python):
+            payload = {
+                "environment_id": identity,
+                "layer_kind": "isolated-tool",
+                "manager": "conda",
+                "tool_contract": spec.contract_id,
+                "dependency_resolution_id": resolution,
+                "native_environment": native,
+            }
+
+            def verify() -> list[dict[str, Any]]:
+                inventory = ManagedEnvironmentProvider._verify_native_inventory(
+                    profile,
+                    transport,
+                    target,
+                    plan,
+                    trust,
+                    metadata_python=profile.python,
+                )
+                if inventory.returncode:
+                    raise RuntimeError(
+                        f"Conda tool inventory verification failed: {inventory.stderr}"
+                    )
+                checked = ManagedEnvironmentProvider._native_tools(
+                    transport,
+                    profile.python,
+                    plan,
+                    isolated_prefix=target,
+                )
+                if checked.returncode:
+                    raise RuntimeError(f"Conda executable verification failed: {checked.stderr}")
+                report = json.loads(checked.stdout)
+                if not isinstance(report, list) or {v["name"] for v in report} != set(
+                    plan.required_executables
+                ):
+                    raise ValueError("Conda executable evidence is incomplete.")
+                return report
+
+            reused = transport.run(("test", "-f", str(marker))).returncode == 0
+            if reused:
+                code = """import json,pathlib,sys
+p=pathlib.Path(sys.argv[1]); expected=json.loads(sys.argv[2])
+if any(x.is_symlink() for x in (p,*p.parents)) or not p.is_file():
+ raise SystemExit('Unsafe isolated Conda receipt')
+record=json.loads(p.read_text())
+if any(record.get(k)!=v for k,v in expected.items()):
+ raise SystemExit('Immutable Conda tool receipt does not match the exact solve')
+"""
+                self._checked(
+                    transport,
+                    (
+                        profile.python,
+                        "-I",
+                        "-c",
+                        code,
+                        str(marker),
+                        json.dumps(
+                            {
+                                **payload,
+                                "publication_contract": PUBLICATION_CONTRACT,
+                                "installation_prefix": str(target),
+                            }
+                        ),
+                    ),
+                )
+                executables = verify()
+            else:
+                source = (
+                    planner._stage_inputs(spec.native, profile, transport, profile.python)[0]
+                    if plan.offline
+                    else None
+                )
+                with EnvironmentPublication.build(transport, profile.python, target):
+                    installed = ManagedEnvironmentProvider._create_native(
+                        profile,
+                        transport,
+                        plan,
+                        target,
+                        None,
+                        trust,
+                        native_source=source,
+                    )
+                    if installed.returncode:
+                        raise RuntimeError("Conda tool installation failed: " + installed.stderr)
+                    executables = verify()
+                    EnvironmentPublication.seal(
+                        transport, profile.python, target, {**payload, "native_tools": executables}
+                    )
+            binding = {
+                **payload,
+                "name": spec.name,
+                "prefix": str(target),
+                "resolution_id": resolution,
+                "contract_id": spec.contract_id,
+                "policy": dict(spec.policy),
+                "entrypoints": {},
+                "native_tools": executables,
+                "reused": reused,
+                "cluster": profile.name,
+                "tls_trust": trust.to_dict(),
+            }
+            self._register(profile, transport, binding)
+            if retain is not None:
+                retain.enter_context(
+                    CacheBuildLease.preparation(
+                        transport,
+                        cache_root=cache,
+                        environment=identity,
+                        bundle_id=None,
+                        job_id="tool-use-" + uuid4().hex,
+                        work_dir=str(target),
+                        python=profile.python,
                     )
                 )
             return binding

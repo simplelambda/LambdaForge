@@ -13,8 +13,10 @@ from typing import Any
 
 from lambdaforge.controlplane.BinaryCommand import BinaryCommand
 from lambdaforge.controlplane.CommandResult import CommandResult
+from lambdaforge.controlplane.RemoteCommandInterrupted import RemoteCommandInterrupted
 from lambdaforge.controlplane.RemoteCommandTimeout import RemoteCommandTimeout
 from lambdaforge.controlplane.SecretRedactor import SecretRedactor
+from lambdaforge.controlplane.SshCommandCapture import capture_ssh_command
 from lambdaforge.controlplane.Transport import Transport
 
 
@@ -35,11 +37,15 @@ class PasswordSshTransport(Transport):
         command_timeout: float | None = None,
         known_hosts: str | Path | None = None,
         paramiko_module: Any | None = None,
+        capture_limit_bytes: int = 64 * 1024**2,
     ) -> None:
         if not host.strip() or host.startswith("-") or "\n" in host:
             raise ValueError("SSH host must be a non-empty host name.")
         if timeout <= 0:
             raise ValueError("SSH timeout must be positive.")
+        if type(capture_limit_bytes) is not int or capture_limit_bytes <= 0:
+            raise ValueError("SSH capture_limit_bytes must be a positive integer.")
+        self.capture_limit_bytes = capture_limit_bytes
         self.host = host
         self.user = user
         self.port = port
@@ -76,14 +82,22 @@ class PasswordSshTransport(Transport):
         try:
             deadline = self.command_timeout if timeout is None else timeout
             _, stdout, stderr = self._connection().exec_command(remote, timeout=deadline)
-            output = stdout.read().decode("utf-8", errors="replace")
-            errors = stderr.read().decode("utf-8", errors="replace")
-            return CommandResult(stdout.channel.recv_exit_status(), output, errors)
+            return capture_ssh_command(
+                stdout,
+                stderr,
+                operation=remote,
+                timeout=deadline,
+                capture_limit_bytes=self.capture_limit_bytes,
+            )
+        except RemoteCommandTimeout:
+            raise
         except TimeoutError as error:
             raise RemoteCommandTimeout(remote, float(deadline or 0)) from error
+        except RemoteCommandInterrupted:
+            raise
         except Exception as error:
-            raise ConnectionError(
-                f"Password SSH command failed for {self.host!r}: {SecretRedactor.redact(error)}"
+            raise RemoteCommandInterrupted(
+                f"Password SSH command failed for {self.host!r}: {SecretRedactor.redact(error)}",
             ) from None
 
     def put(self, source: str | Path, destination: str | Path) -> None:
@@ -170,14 +184,20 @@ class PasswordSshTransport(Transport):
                 raise cleanup_error
 
     def _connection(self) -> Any:
-        if self._client is not None:
-            return self._client
         # Console services intentionally share one transport.  Serialize the lazy
         # Paramiko handshake so simultaneous overview/resource/dataset requests do
         # not authenticate several clients and race to replace ``_client``.
         with self._connection_lock:
             if self._client is not None:
-                return self._client
+                session = (
+                    self._client.get_transport() if hasattr(self._client, "get_transport") else None
+                )
+                if not hasattr(self._client, "get_transport") or (
+                    session is not None and session.is_active() and session.is_authenticated()
+                ):
+                    return self._client
+                self._client.close()
+                self._client = None
             module = self._paramiko_module or self._import_paramiko()
             client = module.SSHClient()
             client.load_system_host_keys()

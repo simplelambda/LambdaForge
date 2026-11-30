@@ -112,9 +112,10 @@ with that prefix's Python, verifies the tools and records package/build/channel 
 `self.tools.require("mmseqs", version_args=["version"])` only verifies/resolves the prepared tool;
 it never installs software during scientific execution. See the manual for exact offline locks.
 
-For conflicting **Python scientific dependencies**, declare independent
+For conflicting **Python dependencies or standalone Conda packages**, declare independent
 `[tool.lambdaforge.tool_runtimes.NAME]` tables and use `self.tools.runtime(NAME)`; the same bootstrap
-prepares them without installing LF/consumer dependencies inside them. See
+prepares them without installing LF/consumer dependencies inside them. `manager = "conda"`
+can run binary-only tools and locate installed data with `runtime.resource(relative)`. See
 [isolated tools](docs/MANUAL.md#45-external-tools) and the reviewed CPU SLAE declaration in
 [isolated_tools.toml](examples/isolated_tools.toml). Scientific adapters remain consumer code.
 
@@ -1134,6 +1135,18 @@ For repeated/fixed designs, `lf retry STUDY --dry-run --json` lists Runs to reus
 for the first time. Nine successful seeds plus one failed seed reuse nine Runs and create only
 one new Attempt of the failed Run. Fixed recovery uses owned design/Attempt records, not adaptive
 controller state. Checkpoints are application state: epoch-level continuation requires Work support.
+
+Study recovery may review `execution.max_parallel`/`runs_per_gpu` changes with separate
+`--accept-operational-changes` approval (also in **Resume Study…**), retaining the original
+Execution, completed Runs, scientific policy and spent budgets. Omitted limits inherit the
+last approved recovery values; explicit values/`auto` are reviewed again. See the
+[recovery concurrency contract](docs/MANUAL.md#reviewed-study-concurrency-changes).
+
+For an unseeded single Work, authors may opt into increase-only integer allocation guards with
+`Work.recovery_allocation_guards` and `RecoveryAllocationGuard`. Retry previews the exact values;
+applying requires separate `--accept-operational-changes` approval (also in **Recover Work…**).
+Physics, inputs/datasets, output contracts and checkpoint validators remain protected. See the
+[single-Work recovery contract](docs/MANUAL.md#guide-operational-reliability-recovery-and-relocated-yaml).
 
 After fixing consumer code, use `lf retry STUDY --accept-code-change` **only** if previous metrics
 and checkpoint formats remain scientifically valid. The console offers the same explicit

@@ -173,13 +173,36 @@ class ConsoleServices:
         return tuple("fleet:" + name for name in self.catalog.fleet_names())
 
     def validate_work(
-        self, config: Path, *, input_bindings: Mapping[str, Any] | None = None
+        self,
+        config: Path,
+        *,
+        input_bindings: Mapping[str, Any] | None = None,
+        cluster: str | None = None,
     ) -> dict[str, Any]:
-        if input_bindings:
-            parsed = WorkConfig.from_yaml(config, input_bindings=input_bindings)
-            errors = parsed.validation_errors(check_inputs=True)
-            return {"valid": not errors, "errors": list(errors), "name": parsed.name}
-        return WorkConfig.validate_file(config).to_dict()
+        lookup = DatasetService.work_input_lookup(
+            config,
+            cluster=cluster,
+            clusters=self.catalog,
+            factory=self.factory,
+        )
+        from lambdaforge.controlplane.ResultDependencyPlanner import ResultDependencyPlanner
+
+        planner = ResultDependencyPlanner(self.jobs, cluster)
+        try:
+            with planner.activate():
+                parsed = WorkConfig.from_yaml(
+                    config, input_bindings=input_bindings, dataset_lookup=lookup
+                )
+        except Exception as error:
+            return {"valid": False, "errors": [str(error)], "name": None}
+        return {
+            "valid": True,
+            "errors": [],
+            "name": parsed.name,
+            "plan": parsed.preflight(),
+            "explanation": {**parsed.explanation(), "result_inputs": planner.report},
+            "result_dependency_pins": planner.snapshot,
+        }
 
     def explain_work(
         self, config: Path, *, input_bindings: Mapping[str, Any] | None = None
@@ -193,6 +216,7 @@ class ConsoleServices:
         *,
         input_bindings: Mapping[str, Any] | None = None,
         execution_queue: bool = False,
+        result_dependency_pins: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         if cluster.startswith("fleet:"):
             if execution_queue:
@@ -215,6 +239,7 @@ class ConsoleServices:
             cluster=cluster,
             input_bindings=input_bindings,
             execution_queue=execution_queue,
+            result_dependency_pins=result_dependency_pins,
         )
         return {**handle.to_dict(), **({"execution_queue": True} if execution_queue else {})}
 
@@ -747,6 +772,14 @@ class ConsoleServices:
     def delete_work(self, selector: str, *, apply: bool = False) -> dict[str, Any]:
         return self.works.delete(selector, apply=apply)
 
+    def delete_works(
+        self,
+        selectors: Sequence[str],
+        *,
+        reviewed: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    ) -> dict[str, Any]:
+        return self.works.delete_many(selectors, reviewed=reviewed)
+
     def retry_preview(self, job_id: str, *, config: str | Path | None = None) -> dict[str, Any]:
         return self.jobs.inspect_recovery(job_id, config=config)
 
@@ -758,12 +791,14 @@ class ConsoleServices:
         job_id: str,
         *,
         accept_code_change: bool = False,
+        accept_operational_changes: bool = False,
         config: str | Path | None = None,
         config_sha256: str | None = None,
     ) -> dict[str, Any]:
         return self.jobs.retry(
             job_id,
             accept_code_change=accept_code_change,
+            accept_operational_changes=accept_operational_changes,
             config=config,
             config_sha256=config_sha256,
         ).to_dict()
@@ -899,6 +934,15 @@ class ConsoleServices:
     def delete_dataset(self, selector: str, *, apply: bool = False) -> dict[str, Any]:
         """Preview or remove an entire DatasetVersion through its domain service."""
         return self.datasets.delete_version(selector, apply=apply)
+
+    def delete_dataset_copies(
+        self,
+        copies: Mapping[str, Mapping[str, str]],
+        *,
+        cluster: str,
+        reviewed: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    ) -> dict[str, Any]:
+        return self.datasets.delete_many(copies, cluster=cluster, reviewed=reviewed)
 
     def manage_dataset_copy(
         self,

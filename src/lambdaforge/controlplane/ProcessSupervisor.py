@@ -700,18 +700,43 @@ class ProcessSupervisor:
         deletion authority. A dead/reused controller alone is insufficient: descendants
         bearing its Job marker or relevant inaccessible processes still protect it.
         """
+        evidence = cls.detached_owner_evidence(owner, markers=markers)
+        return evidence["reason"] == "OWNED_PROCESSES_ABSENT"
+
+    @classmethod
+    def detached_owner_evidence(
+        cls,
+        owner: ProcessIdentity,
+        *,
+        markers: tuple[dict[str, list[int]], list[dict[str, Any]]] | None = None,
+    ) -> dict[str, Any]:
+        """Explain detached ownership using only lifetime and process-marker evidence."""
         if (
             not owner.job_id.startswith("job-")
             or any(c not in "abcdefghijklmnopqrstuvwxyz0123456789-" for c in owner.job_id)
             or not 0 < owner.create_time < float("inf")
-            or owner.storage_status() not in {"dead", "reused"}
         ):
-            return False
+            return {"reason": "INVALID_OWNER_IDENTITY"}
+        controller = owner.storage_status()
+        if controller not in {"dead", "reused"}:
+            return {"reason": "CONTROLLER_NOT_PROVEN_DEAD", "controller": controller}
         owned, unresolved = markers if markers is not None else cls._process_markers()
+        details: dict[str, Any] = {
+            "controller": controller,
+            "owned_process_count": len(owned.get(owner.job_id, ())),
+        }
         complete = cls._marker_scope(
-            {}, unresolved, [owner.create_time], boot_time=cls._host_boot_time()
+            details, unresolved, [owner.create_time], boot_time=cls._host_boot_time()
         )
-        return complete and not owned.get(owner.job_id)
+        details["reason"] = (
+            "OWNED_PROCESSES_SURVIVE" if details["owned_process_count"] else
+            "OWNED_PROCESSES_ABSENT" if complete else "PROCESS_OWNERSHIP_UNRESOLVED"
+        )
+        details["unresolved_pids"] = [
+            row["pid"] for row in details.pop("unresolved_processes", ())
+            if type(row.get("pid")) is int
+        ]
+        return details
 
     @staticmethod
     def _host_boot_time() -> float | None:
@@ -767,14 +792,14 @@ class ProcessSupervisor:
         state["unresolved_processes"] = relevant[:20]
         return not relevant
 
-    @staticmethod
-    def _unreadable_process(process: Any) -> dict[str, Any]:
+    @classmethod
+    def _unreadable_process(cls, process: Any) -> dict[str, Any]:
         """Collect metadata only; never guess non-membership from a process name.
 
         A foreign-owned session leader spawned by a foreign-owned, preexisting service
-        proves an independent access session. Ignore PID 1: reparented scientific workers
-        are not independent merely because their parent died. Linux session membership
-        cannot be changed to another existing session by an orphan or an exec.
+        proves an independent access session. PID 1 alone is not proof: orphaned
+        scientific workers are reparented to it too. For a system user manager, require
+        separate proof from the system instance and the kernel before excluding its helper.
         """
         import psutil
 
@@ -788,7 +813,13 @@ class ProcessSupervisor:
             sid = os.getsid(process.pid)
             leader = psutil.Process(sid)
             parent = leader.parent()
-            if parent is None or parent.pid == 1:
+            if parent is None:
+                return value
+            if parent.pid == 1:
+                origin = cls._system_manager_session_origin(process, leader, parent)
+                if origin is not None:
+                    value["foreign_session_origin"] = origin
+                    value["scope_evidence"] = "SYSTEM_USER_MANAGER_INIT_SCOPE"
                 return value
             own_uid = os.getuid()
             leader_uids, parent_uids = leader.uids(), parent.uids()
@@ -807,6 +838,61 @@ class ProcessSupervisor:
         except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
             pass  # Unresolved evidence stays protected, including races during metadata reads.
         return value
+
+    @staticmethod
+    def _system_manager_session_origin(process: Any, leader: Any, parent: Any) -> float | None:
+        """Attest an unreadable direct child of the system-managed user manager."""
+        import subprocess
+
+        if not sys.platform.startswith("linux") or parent.pid != 1:
+            return None
+        uid = os.getuid()
+        if (
+            uid == 0
+            or tuple(parent.uids()) != (0, 0, 0)
+            or tuple(leader.uids()) != (uid,) * 3
+            or tuple(process.uids()) != (uid,) * 3
+        ):
+            return None
+        # Restrict to the manager's own init.scope, never user services or session scopes.
+        # Don't trust process names, a user-configurable DBus address or a PATH shim.
+        unit = f"user@{uid}.service"
+        cgroup = f"/user.slice/user-{uid}.slice/{unit}"
+        scope = f"0::{cgroup}/init.scope"
+
+        def same_session() -> bool:
+            return (
+                process.pid != leader.pid and process.ppid() == leader.pid and leader.ppid() == 1
+                and os.getsid(process.pid) == leader.pid and os.getsid(leader.pid) == leader.pid
+                and process.is_running() and leader.is_running() and parent.is_running()
+                and scope in Path(f"/proc/{process.pid}/cgroup").read_text().splitlines()
+                and scope in Path(f"/proc/{leader.pid}/cgroup").read_text().splitlines()
+            )
+
+        if not same_session():
+            return None
+        try:
+            response = subprocess.run(
+                (
+                    "/usr/bin/systemctl", "--system", "--no-pager", "show",
+                    "--property=MainPID,ControlGroup,ActiveState", unit,
+                ),
+                capture_output=True, text=True, timeout=1.0, check=False,
+                env={"PATH": os.defpath, "LC_ALL": "C"},
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if response.returncode or len(response.stdout) > 4096:
+            return None
+        fields = dict(line.split("=", 1) for line in response.stdout.splitlines() if "=" in line)
+        if fields != {
+            "MainPID": str(leader.pid), "ControlGroup": cgroup, "ActiveState": "active",
+        }:
+            return None
+        origin = float(parent.create_time())
+        if same_session() and 0 < origin <= leader.create_time() <= process.create_time():
+            return origin
+        return None
 
     @classmethod
     def _process_markers(cls) -> tuple[dict[str, list[int]], list[dict[str, Any]]]:
@@ -831,6 +917,17 @@ class ProcessSupervisor:
             except psutil.NoSuchProcess:
                 continue
             except (psutil.AccessDenied, OSError):
+                # The process can exit between reading its UID and its environment. Do not
+                # turn an observed exit/zombie into permanent unknown live ownership.
+                try:
+                    if not process.is_running() or process.status() in {
+                        psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD
+                    }:
+                        continue
+                except psutil.NoSuchProcess:
+                    continue
+                except (psutil.AccessDenied, OSError):
+                    pass
                 unresolved.append(cls._unreadable_process(process))
         return markers, unresolved
 

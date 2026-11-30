@@ -71,6 +71,71 @@ class CheckpointCollection:
         self._committed(managed)
         return managed
 
+    def registered(self, name: str) -> ManagedFile | None:
+        """Read exact managed bytes, distinguishing absent state from invalid state."""
+        record = self._registered_record(name)
+        path = self.path(name, create_parent=False)
+        if record is None and not path.exists():
+            return None
+        managed = self._store.restore(name) if record is not None else None
+        if managed is None:
+            raise ValueError(f"Managed checkpoint integrity failed: {name}")
+        return managed
+
+    def head_reference(self, name: str) -> dict[str, Any] | None:
+        """Read a logical checkpoint slot's committed reference, without opening its bytes."""
+        name = self._store._key(name)
+        heads = self._storage_policy().get("heads", {})
+        if not isinstance(heads, dict):
+            raise ValueError("Invalid checkpoint head index.")
+        value = heads.get(name)
+        if name not in heads:
+            return None
+        if (
+            not isinstance(value, dict)
+            or set(value) != {"key", "step", "sha256", "size_bytes"}
+            or any(not isinstance(value[field], str) for field in ("key", "sha256"))
+            or type(value["size_bytes"]) is not int
+        ):
+            raise ValueError("Invalid managed checkpoint head reference.")
+        self._validate_step(value["step"])
+        return dict(value)
+
+    def commit_head(self, name: str, checkpoint: ManagedFile, *, advance: bool = False) -> None:
+        """Atomically select verified immutable bytes. A failed publish leaves the prior head."""
+        name = self._store._key(name)
+        verified = self.restore_reference(
+            checkpoint.key, sha256=checkpoint.sha256, size_bytes=checkpoint.size_bytes
+        )
+        if verified is None:
+            raise ValueError("Checkpoint head must reference a verified owned checkpoint.")
+        step = verified.metadata.get("step")
+        self._validate_step(step)
+        reference = {
+            "key": verified.key,
+            "step": step,
+            "sha256": verified.sha256,
+            "size_bytes": verified.size_bytes,
+        }
+
+        def update(policy: dict[str, Any]) -> None:
+            heads = policy.setdefault("heads", {})
+            previous = heads.get(name)
+            if (
+                advance
+                and previous is not None
+                and (
+                    not isinstance(previous, Mapping)
+                    or type(previous.get("step")) is not int
+                    or type(step) is not int
+                    or step <= previous["step"]
+                )
+            ):
+                raise ValueError("The latest checkpoint must advance its committed step.")
+            heads[name] = reference
+
+        self._update_policy(update)
+
     def configure(
         self,
         *,
@@ -294,7 +359,7 @@ class CheckpointCollection:
             poll_interval_seconds=0.05,
         ):
             policy = self._storage_policy()
-            for field in ("pins", "publications"):
+            for field in ("pins", "publications", "heads"):
                 if not isinstance(policy.get(field, {}), dict):
                     raise ValueError("Invalid checkpoint retention evidence; refusing mutation.")
             update(policy)

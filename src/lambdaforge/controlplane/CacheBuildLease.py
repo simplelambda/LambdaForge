@@ -91,18 +91,22 @@ class CacheBuildLease:
         *,
         cache_root: PurePosixPath,
         environment: str | None,
-        bundle_id: str,
+        bundle_id: str | None,
         job_id: str,
         work_dir: str,
         python: str,
         runtime_id: str | None = None,
     ) -> Iterator[None]:
         """Keep exact references through staging → provider ownership hand-off, not just pip."""
+        if not (environment or bundle_id):
+            raise ValueError("Preparation requires a managed environment or bundle reference.")
         marker = cache_root / f".environment-build-{environment or bundle_id}.use-{job_id}.lock"
         created = transport.run(("mkdir", "-p", str(cache_root)))
         if created.returncode:
             raise RuntimeError("Cannot create the managed preparation reference root.")
-        paths = [str(cache_root / "bundles" / bundle_id), work_dir]
+        paths = [work_dir]
+        if bundle_id:
+            paths.insert(0, str(cache_root / "bundles" / bundle_id))
         if environment:
             paths.extend(
                 [
@@ -117,7 +121,7 @@ class CacheBuildLease:
             timeout=3600,
             references={
                 "environments": [environment] if environment else [],
-                "bundles": [bundle_id],
+                "bundles": [bundle_id] if bundle_id else [],
                 "runtimes": [runtime_id] if runtime_id else [],
                 "paths": paths,
             },
@@ -250,6 +254,9 @@ finally: os.close(fd)
                 "if p.is_file():\n"
                 " d=json.loads(p.read_text())\n"
                 " if all(d.get(k)==v for k,v in owner.items()):\n"
+                "  if {v.name for v in p.parent.iterdir()}!={'owner.json'}:\n"
+                "   raise SystemExit('Interrupted publication retained with builder ownership; "
+                "inspect lf storage repair --release-build')\n"
                 "  p.unlink(); p.parent.rmdir()\n"
             )
             try:

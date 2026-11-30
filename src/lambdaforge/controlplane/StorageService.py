@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+import shlex
+from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import PurePosixPath
 from typing import Any
 
 from lambdaforge.controlplane.ClusterCatalog import ClusterCatalog
+from lambdaforge.controlplane.ClusterProfile import ClusterProfile
 from lambdaforge.controlplane.ControlPlaneFactory import ControlPlaneFactory
 from lambdaforge.controlplane.JobService import JobService
+from lambdaforge.controlplane.PythonRuntimeResolver import PythonRuntimeResolver
+from lambdaforge.controlplane.SecretRedactor import SecretRedactor
 from lambdaforge.controlplane.StorageGcPlan import StorageGcPlan
 from lambdaforge.controlplane.StorageOperations import StorageOperations
 from lambdaforge.controlplane.StorageReport import StorageReport
+from lambdaforge.controlplane.Transport import Transport
+from lambdaforge.diagnostics import ErrorCategory, LambdaForgeError, diagnostic
 
 
 class StorageService:
@@ -69,7 +75,19 @@ class StorageService:
         apply: bool = False,
         environments_only: bool = False,
         reference_preview: Mapping[str, Any] | None = None,
+        environment_ids: Sequence[str] = (),
     ) -> StorageGcPlan:
+        if environment_ids:
+            import re
+
+            if any(
+                re.fullmatch(r"(?:env|deps)-[a-zA-Z0-9-]+", value) is None
+                for value in environment_ids
+            ):
+                raise ValueError(
+                    "Select exact managed environment identities, not paths or patterns."
+                )
+            environments_only = True
         profile = self.catalog.get(cluster)
         assert profile.storage is not None
         records = self.jobs.list(cluster=cluster, refresh=False)
@@ -83,6 +101,12 @@ class StorageService:
             for record in records
             for job_id in record.metadata.get("recovery_dependencies", ())
         }
+        retained.update(
+            str(pin["job_id"])
+            for record in active
+            for pin in record.metadata.get("result_dependency_pins", {}).values()
+            if pin.get("job_id")
+        )
         if self.jobs.store.project is not None:
             from lambdaforge.work.StudySeriesStore import StudySeriesStore
 
@@ -115,7 +139,8 @@ class StorageService:
         for record in (*active, *dependency_records):
             for binding in record.metadata.get("tool_runtimes", ()):
                 references["environments"].append(str(binding["environment_id"]))
-                references["bundles"].append(str(binding["entrypoint_bundle_id"]))
+                if binding.get("entrypoint_bundle_id"):
+                    references["bundles"].append(str(binding["entrypoint_bundle_id"]))
         payload = self._invoke(
             cluster,
             "gc",
@@ -123,6 +148,7 @@ class StorageService:
                 **profile.storage.to_dict(),
                 "environments_only": environments_only,
                 "reference_repair_preview": reference_preview,
+                "environment_ids": list(environment_ids),
             },
             references=references,
             apply=apply,
@@ -185,6 +211,7 @@ class StorageService:
                 {
                     "name": name,
                     "owner": owner,
+                    "publication": item.get("publication"),
                     "controller_proof": {
                         "status": "dead-or-reused",
                         "host": owner.get("host"),
@@ -268,6 +295,29 @@ class StorageService:
             apply=apply,
         )
 
+    def reconcile_gpu(
+        self, cluster: str, *, job_id: str | None = None, apply: bool = False
+    ) -> dict[str, Any]:
+        """Review or reconcile shared GPU startup reservations in this project's Job root."""
+        profile = self.catalog.get(cluster)
+        assert profile.storage is not None
+        descriptor = profile.storage.to_dict()
+        if job_id is not None:
+            try:
+                record = self.jobs.get(job_id, refresh=False)
+            except (FileNotFoundError, KeyError):
+                pass  # A forgotten Job uses the current project root, not an arbitrary path.
+            else:
+                if record.cluster != cluster:
+                    raise ValueError("Job belongs to a different cluster.")
+                descriptor["run_root"] = self.jobs.job_root(record)
+        return {
+            "cluster": cluster,
+            **self._invoke(
+                cluster, "reconcile-gpu", descriptor, references={"job_id": job_id}, apply=apply
+            ),
+        }
+
     def delete_job(
         self,
         cluster: str,
@@ -280,6 +330,12 @@ class StorageService:
         """Preview or delete one exact job workspace without touching shared state."""
         if self.jobs.series_dependents(job_id):
             raise ValueError("Workspace is retained by a Study series.")
+        result_users = set(self.jobs.result_dependents(job_id)) - set(deleting_jobs)
+        if result_users:
+            raise ValueError(
+                "Workspace is retained by historical input consumers: "
+                + ", ".join(sorted(result_users))
+            )
         if set(self.jobs.recovery_dependents(job_id)) - set(deleting_jobs):
             raise ValueError(
                 "Workspace is retained by a recovered Study; delete its latest history first."
@@ -337,6 +393,10 @@ class StorageService:
                 return StorageOperations.status(descriptor)
             if operation == "reconcile":
                 return StorageOperations.reconcile(descriptor, apply=apply)
+            if operation == "reconcile-gpu":
+                return StorageOperations.reconcile_gpu(
+                    descriptor, job_id=(references or {}).get("job_id"), apply=apply
+                )
             if operation == "prune-environments":
                 return StorageOperations.prune_environments(
                     descriptor,
@@ -377,14 +437,51 @@ class StorageService:
             "",
         )
         source = source.replace("class StorageOperations:", helper + "\n\nclass StorageOperations:")
-        arguments = [
-            self._python(profile, transport),
+        if operation in {"delete-job", "reconcile-gpu"}:
+            from textwrap import dedent
+
+            from lambdaforge.controlplane.ProcessSupervisor import ProcessSupervisor
+            from lambdaforge.runtime import SharedGPUAdmission
+
+            # The waiting Study need not replace its immutable runtime. Run the new
+            # reconciliation against the shared ledger using its existing lock protocol.
+            methods = ("_process_markers", "_unreadable_process", "_system_manager_session_origin")
+            scanner = "\n\n".join(
+                dedent(inspect.getsource(getattr(ProcessSupervisor, name))) for name in methods
+            )
+            source = source.replace(
+                "    from lambdaforge.runtime.SharedGPUAdmission import reconcile_gpu_commitments",
+                "    import subprocess\n"
+                "    from lambdaforge.controlplane.ProcessSupervisor import ProcessSupervisor\n"
+                "    namespace = dict(globals(), ProcessSupervisor=ProcessSupervisor, "
+                "subprocess=subprocess)\n"
+                f"    exec({scanner!r}, namespace)\n"
+                f"    for name in {methods!r}:\n"
+                "        setattr(ProcessSupervisor, name, namespace[name])\n"
+                f"    exec({inspect.getsource(SharedGPUAdmission)!r}, namespace)\n"
+                "    reconcile_gpu_commitments = namespace['reconcile_gpu_commitments']",
+            )
+        collector = (
             "-c",
             source.replace(
                 "raise SystemExit(StorageOperations.main())",
                 "sys.argv.pop(1)\n    raise SystemExit(StorageOperations.main())",
             ),
             "lambdaforge.controlplane.StorageOperations",
+        )
+        python: tuple[str, ...]
+        if operation == "delete-job":
+            python = (
+                self._delete_reader(
+                    profile, transport, collector, str((references or {})["job_id"]), apply
+                ),
+                "-B",
+            )
+        else:
+            python = (self._python(profile, transport),)
+        arguments = [
+            *python,
+            *collector,
             operation,
             json.dumps(descriptor, separators=(",", ":")),
         ]
@@ -396,17 +493,123 @@ class StorageService:
             "reconcile",
             "repair",
             "reference-report",
+            "reconcile-gpu",
         }:
             arguments.extend(
                 (json.dumps(references or {}, separators=(",", ":")), str(apply).lower())
             )
-        result = transport.run(tuple(arguments), timeout=600.0)
+        result = transport.run(
+            tuple(arguments), timeout=20.0 if operation == "reconcile-gpu" else 600.0
+        )
         if result.returncode:
             raise RuntimeError(result.stderr.strip())
         payload = json.loads(result.stdout)
         if not isinstance(payload, dict):
             raise TypeError("Storage operation returned a non-object response.")
         return payload
+
+    @staticmethod
+    def _delete_reader_candidates(
+        profile: ClusterProfile, transport: Transport
+    ) -> Iterator[tuple[str, str]]:
+        """Read only exact runtime hints for this profile, never discover or install packages."""
+        assert profile.storage is not None
+
+        def pointer(path: PurePosixPath) -> str:
+            result = transport.run(("cat", str(path)), timeout=10.0)
+            return result.stdout.strip() if result.returncode == 0 else ""
+
+        if profile.environment == "managed":
+            state = PurePosixPath(profile.storage.state_root)
+            yield "active-environment", pointer(state / "active-environment")
+        yield "configured-python", profile.runtime_policy.executable
+        if profile.environment == "managed":
+            active = PythonRuntimeResolver().active(profile, transport)
+            if active is not None and active.ready:
+                yield "active-python-runtime", active.executable
+            yield "legacy-active-environment", pointer(
+                PurePosixPath(profile.workspace) / ".lambdaforge" / "active-environment"
+            )
+
+    @classmethod
+    def _delete_reader(
+        cls,
+        profile: ClusterProfile,
+        transport: Transport,
+        collector: tuple[str, ...],
+        job_id: str,
+        apply: bool,
+    ) -> str:
+        """Probe the same collector under a candidate before any workspace operation."""
+        tried: set[str] = set()
+        attempts: list[dict[str, Any]] = []
+        for origin, executable in cls._delete_reader_candidates(profile, transport):
+            if (
+                not executable
+                or executable.startswith("-")
+                or any(char in executable for char in "\r\n\x00")
+                or executable in tried
+            ):
+                continue
+            tried.add(executable)
+            result = transport.run(
+                (executable, "-B", *collector, "probe-delete-reader"), timeout=15.0
+            )
+            try:
+                response = json.loads(result.stdout)
+            except ValueError:
+                response = None
+            if result.returncode == 0 and response == {
+                "contract": StorageOperations.DELETE_READER_CONTRACT
+            }:
+                return executable
+            attempts.append(
+                {
+                    "source": origin,
+                    "executable": SecretRedactor.redact(executable)[:512],
+                    "exit_code": result.returncode,
+                    "diagnostic": SecretRedactor.redact(result.stderr.strip())[-1200:]
+                    or "The collector did not return the native deletion contract.",
+                }
+            )
+        cluster_arg = shlex.quote(profile.name)
+        raise LambdaForgeError(
+            diagnostic(
+                ErrorCategory.ENVIRONMENT,
+                "No compatible remote Python for workspace deletion.",
+                f"No usable storage reader on {profile.name} for {job_id}. "
+                "Configure a working cluster Python with LambdaForge, or explicitly bootstrap "
+                "the managed environment; then preview deletion again.",
+                reason=(
+                    "No permitted interpreter could start and load the native deletion contracts."
+                ),
+                impact=(
+                    "This Job's workspace and history were not removed. "
+                    "Its workspace presence is unverified.",
+                ),
+                fixes=(
+                    "Check the configured cluster Python and the active managed environment.",
+                    "Repair it explicitly; deletion never installs Python or packages.",
+                    "After restoring the reader, rerun the deletion preview and review the scope.",
+                ),
+                commands=(
+                    (
+                        "Review managed environment recovery",
+                        f"lf clusters bootstrap {cluster_arg} --project . --dry-run",
+                    ),
+                    ("Preview deletion again", f"lf delete {shlex.quote(job_id)} --json"),
+                ),
+                context={
+                    "reason_code": "STORAGE_DELETE_READER_UNAVAILABLE",
+                    "cluster": profile.name,
+                    "phase": "apply" if apply else "preview",
+                    "workspace": "unverified",
+                    "reader_attempts": attempts,
+                },
+                operation="delete-job",
+                job_id=job_id,
+            )
+        )
 
     @staticmethod
     def _python(profile: Any, transport: Any) -> str:

@@ -8,7 +8,8 @@ import json
 import os
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -194,8 +195,15 @@ class DatasetIndex:
     FORMAT = "jsonl"
     VERSION = 1
 
-    def __init__(self, path: str | Path) -> None:
-        self.path = Path(path).resolve()
+    def __init__(
+        self,
+        path: str | Path,
+        *,
+        opener: Callable[[Path], AbstractContextManager[Iterable[str]]] | None = None,
+    ) -> None:
+        """Read an index through a local file or an explicit read-only text transport."""
+        self.path = Path(path) if opener is not None else Path(path).resolve()
+        self._opener = opener
 
     @classmethod
     def write(cls, path: str | Path, members: Iterable[DatasetMember]) -> DatasetIndex:
@@ -226,7 +234,8 @@ class DatasetIndex:
 
     def __iter__(self) -> Iterator[DatasetMember]:
         """Yield members one at a time and report the exact malformed line."""
-        with self.path.open("r", encoding="utf-8") as handle:
+        source = self._opener(self.path) if self._opener else self.path.open("r", encoding="utf-8")
+        with source as handle:
             for line_number, line in enumerate(handle, 1):
                 if not line.strip():
                     continue
@@ -270,6 +279,52 @@ class DatasetIndex:
             if len(selected) >= limit:
                 break
         return tuple(selected)
+
+    def page(
+        self,
+        *,
+        partitions: Mapping[str, Any] | None = None,
+        filters: list[Mapping[str, Any]] | None = None,
+        facets: bool = False,
+        query: str = "",
+        offset: int = 0,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        """Search logical member IDs/display labels before pagination, without asset reads."""
+        if offset < 0 or not 1 <= limit <= 10_000:
+            raise ValueError("Dataset member pagination requires offset>=0 and 1<=limit<=10000.")
+        if not isinstance(query, str) or len(query) > 512:
+            raise ValueError("Dataset member search requires a string of up to 512 characters.")
+        from .member_filters import MemberFacets, MemberFilters
+        predicates = MemberFilters(filters)
+        if type(facets) is not bool:
+            raise ValueError("Dataset member facets must be a boolean.")
+        domains = MemberFacets() if facets else None
+        expected = dict(partitions or {})
+        needle = query.strip().casefold()
+        rows: list[dict[str, Any]] = []
+        total = 0
+        for member in self:
+            if domains is not None:
+                domains.add(member)
+            if not predicates.matches(member):
+                continue
+            if any(member.partitions.get(key) != value for key, value in expected.items()):
+                continue
+            labels = " ".join(str(v) for v in member.display.values())
+            if needle and needle not in (member.member_id + " " + labels).casefold():
+                continue
+            if offset <= total < offset + limit:
+                rows.append(member.to_dict())
+            total += 1
+        result = {
+            "offset": offset, "limit": limit, "members": rows, "returned": len(rows),
+            "total": total, "has_more": offset + len(rows) < total,
+        }
+
+        if domains is not None:
+            result["facets"] = domains.view()
+        return result
 
     def validate(
         self,

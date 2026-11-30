@@ -116,7 +116,7 @@ class ClusterService:
                         else None
                     ),
                     planned=True,
-                    tool_runtimes=tool_service.plan(tool_specs),
+                    tool_runtimes=tool_service.plan(tool_specs, transport),
                 )
             planned_runtime = self.runtime_resolver.resolve(
                 profile,
@@ -161,7 +161,7 @@ class ClusterService:
                 runtime=planned_runtime.to_dict(),
                 native_environment=native_summary,
                 planned=True,
-                tool_runtimes=tool_service.plan(tool_specs),
+                tool_runtimes=tool_service.plan(tool_specs, transport),
             )
             report("Dry-run complete; no remote state was changed.")
             return planned
@@ -225,8 +225,8 @@ class ClusterService:
                     "The existing environment is not ready. Install the pinned LambdaForge "
                     f"release and project dependencies: {probe.stderr.strip()}"
                 )
-            report("Bootstrap complete; the existing environment is ready.")
             tools = tool_service.prepare(tool_specs, profile, transport, progress=report)
+            report("Bootstrap complete; the existing environment is ready.")
             return ClusterBootstrapResult(
                 cluster, "existing", profile.python, True, tool_runtimes=tools
             )

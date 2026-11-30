@@ -255,6 +255,30 @@ def run_cluster_command(arguments: argparse.Namespace) -> int:
     finally:
         if progress is not None:
             progress.close()
+    tool_rows = []
+    if not arguments.json:
+        for tool in bootstrapped.tool_runtimes:
+            native = tool.get("native_environment")
+            if not native:
+                tool_rows.append(str(tool["name"]))
+                continue
+            status = (
+                str(tool["status"])
+                if bootstrapped.planned
+                else bootstrap_action(False, bool(tool["reused"]))
+            )
+            packages = native["requested_packages"]
+            requested = ", ".join(packages[:8])
+            if len(packages) > 8:
+                requested += f", … (+{len(packages) - 8}; use --json)"
+            target = (
+                tool.get("environment_id") or native.get("file") or native["specification_name"]
+            )
+            tool_rows.append(
+                f"{tool['name']} · Conda ({native['platform']}) · {target} · {status}\n"
+                f"    Packages: {requested}"
+            )
+    tool_summary = "\n".join(tool_rows) or "none"
     print(
         json.dumps(bootstrapped.to_dict(), indent=2)
         if arguments.json
@@ -267,8 +291,7 @@ def run_cluster_command(arguments: argparse.Namespace) -> int:
             f"Runtime: {dict(bootstrapped.runtime or {})}\n"
             f"PyTorch: {dict(bootstrapped.pytorch or {})}\n"
             f"Native environment: {dict(bootstrapped.native_environment or {}) or 'none'}\n"
-            "Isolated tools: "
-            f"{', '.join(str(v['name']) for v in bootstrapped.tool_runtimes) or 'none'}\n"
+            f"Isolated tools: {tool_summary}\n"
             f"Pruned environments: {bootstrapped.pruned_environments or 'none'}"
             + (
                 f"\nCleanup deferred: {bootstrapped.cleanup_blocked_reason}"

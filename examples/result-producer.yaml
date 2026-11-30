@@ -1,0 +1,4 @@
+name: encoder-reference
+run: examples.result_dependency.Producer
+seeds: [2, 3, 5, 7]
+resources: {cpu: 1}

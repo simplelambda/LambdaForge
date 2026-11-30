@@ -655,6 +655,9 @@ class StudyWorkspace(ResearchWorkspace):
             f"science {str(self.study.get('scientific_status', 'unresolved')).replace('_', ' ')}"
         )
         attention = []
+        from lambdaforge.runtime.AdmissionDiagnostics import study_admission_lines
+
+        attention.extend(study_admission_lines(self.study, str(self.work.get("state", ""))))
         if counts.get("queued_runs", 0):
             attention.append(f"⚠ {counts['queued_runs']} Run(s) waiting for admission")
         if best_candidate is not None:
@@ -1241,6 +1244,9 @@ class StudyWorkspace(ResearchWorkspace):
             )
 
     def _resource_text(self) -> str:
+        from lambdaforge.runtime.AdmissionDiagnostics import study_admission_lines
+
+        admission_lines = study_admission_lines(self.study, str(self.work.get("state", "")))
         admission = self.study.get("admission", {})
         current = admission.get("current", {}) if isinstance(admission, Mapping) else {}
         if int(current.get("admission_version", 0) or 0) >= 2:
@@ -1258,6 +1264,7 @@ class StudyWorkspace(ResearchWorkspace):
             ]
             lines = [
                 "[b]RESOURCE-AWARE ADMISSION[/b]",
+                *admission_lines,
                 f"State             {current.get('summary', 'unavailable')}",
                 f"Waiting           {current.get('pending_runs', 0)} Run(s)",
                 f"Global hard cap   {current.get('max_parallel', 'automatic')}",
@@ -1400,6 +1407,7 @@ class StudyWorkspace(ResearchWorkspace):
         requested = current.get("requested", {}) if isinstance(current, Mapping) else {}
         legacy_devices = current.get("devices", ()) if isinstance(current, Mapping) else ()
         lines = [
+            *admission_lines,
             "REQUESTED",
             f"GPUs                  {requested.get('gpus', current.get('gpu_count', 'unavailable'))}",
             f"runs_per_gpu          {requested.get('runs_per_gpu', current.get('runs_per_gpu', 'unavailable'))}",
@@ -3810,6 +3818,7 @@ class StudyRetryConfirmation(ModalScreen[bool | dict[str, Any] | None]):
                 )
             with Vertical(id="retry-controls"):
                 yield Static("", id="retry-submit-status", markup=False)
+                yield Static("", id="retry-operational-diff", markup=False)
                 yield Static(
                     "Code changed · explicitly confirm that earlier evidence remains valid.",
                     id="retry-code-change-warning",
@@ -3818,6 +3827,10 @@ class StudyRetryConfirmation(ModalScreen[bool | dict[str, Any] | None]):
                 yield Checkbox(
                     "I changed code, but earlier evidence and checkpoints remain valid",
                     id="retry-compatible-code",
+                )
+                yield Checkbox(
+                    "I approve the displayed operational changes (science unchanged)",
+                    id="retry-operational-approval",
                 )
                 with Horizontal(classes="modal-actions"):
                     yield Button("Cancel", id="retry-cancel")
@@ -3837,6 +3850,32 @@ class StudyRetryConfirmation(ModalScreen[bool | dict[str, Any] | None]):
         code_changed = bool(self.preview.get("code_change_detected"))
         acknowledgement = self.query_one("#retry-compatible-code", Checkbox).value
         self.query_one("#retry-code-change-warning").display = code_changed
+        operational = bool(self.preview.get("operational_recovery"))
+        self.query_one("#retry-operational-approval").display = operational
+        changes = self.preview.get("operational_recovery", {}).get("changes", {})
+        detail = self.query_one("#retry-operational-diff", Static)
+        detail.display = operational
+
+        def operational_value(value: Any) -> str:
+            return f"{value:,}" if isinstance(value, int) else str(value)
+
+        detail.update(
+            "Operational recovery review · original → effective\n"
+            + "\n".join(
+                f"{name}: {operational_value(change['original'])} → "
+                f"{operational_value(change['effective'])} · {change['reason']}"
+                + (" · inherited from last approved recovery" if change.get("inherited") else "")
+                for name, change in changes.items()
+            )
+            + (
+                "\nPacking ceilings: max parallel="
+                f"{self.preview['operational_recovery']['packing']['max_parallel']}, runs/GPU="
+                f"{self.preview['operational_recovery']['packing']['runs_per_gpu']}; "
+                "actual admission remains subject to granted GPUs and physical memory."
+                if self.preview.get("operational_recovery", {}).get("packing")
+                else ""
+            )
+        )
         self.query_one("#retry-confirm", Button).disabled = self._validating or self._confirmed
         if self._validating:
             message = "Validating recovery configuration… please wait; nothing submitted yet."
@@ -3844,6 +3883,8 @@ class StudyRetryConfirmation(ModalScreen[bool | dict[str, Any] | None]):
             message = "Action required · choose an existing YAML and validate its recovery plan."
         elif code_changed and not acknowledgement:
             message = "Action required · review code compatibility and tick the checkbox below."
+        elif operational and not self.query_one("#retry-operational-approval", Checkbox).value:
+            message = "Action required · review and approve the exact operational changes."
         else:
             message = (
                 "Ready · Recover Work preserves completed steps and checkpoints; retries unfinished Runs."
@@ -3853,7 +3894,7 @@ class StudyRetryConfirmation(ModalScreen[bool | dict[str, Any] | None]):
         self.query_one("#retry-submit-status", Static).update(message)
 
     def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
-        if event.checkbox.id == "retry-compatible-code":
+        if event.checkbox.id in {"retry-compatible-code", "retry-operational-approval"}:
             self._sync_confirmation()
 
     def on_input_changed(self, event: Input.Changed) -> None:
@@ -3956,6 +3997,7 @@ class StudyRetryConfirmation(ModalScreen[bool | dict[str, Any] | None]):
             return
         self.preview = dict(preview)
         configuration = preview["configuration"]
+        self.query_one("#retry-operational-approval", Checkbox).value = False
         self._config_override = {
             "config": configuration["selected_path"],
             "config_sha256": configuration["sha256"],
@@ -3983,6 +4025,7 @@ class StudyRetryConfirmation(ModalScreen[bool | dict[str, Any] | None]):
                 self._sync_confirmation()
                 return
             acknowledgement = self.query_one("#retry-compatible-code", Checkbox).value
+            operational_approval = self.query_one("#retry-operational-approval", Checkbox).value
             if not self._valid_config:
                 self.query_one("#retry-submit-status", Static).update(
                     "Not submitted · select an existing YAML and press Validate recovery plan first."
@@ -3996,6 +4039,12 @@ class StudyRetryConfirmation(ModalScreen[bool | dict[str, Any] | None]):
                 )
                 self.query_one("#retry-compatible-code", Checkbox).focus()
                 return
+            if self.preview.get("operational_recovery") and not operational_approval:
+                self.query_one("#retry-submit-status", Static).update(
+                    "Not submitted · review the original/effective operational changes and approve."
+                )
+                self.query_one("#retry-operational-approval", Checkbox).focus()
+                return
             self._confirmed = True
             self.query_one("#retry-confirm", Button).disabled = True
             self.query_one("#retry-submit-status", Static).update(
@@ -4004,7 +4053,13 @@ class StudyRetryConfirmation(ModalScreen[bool | dict[str, Any] | None]):
                 else "Submitting recovered Study… previous scientific evidence is preserved."
             )
             self.dismiss(
-                {**self._config_override, "accept_code_change": acknowledgement}
+                {
+                    **self._config_override,
+                    "accept_code_change": acknowledgement,
+                    "accept_operational_changes": operational_approval,
+                }
+                if self.preview.get("operational_recovery")
+                else {**self._config_override, "accept_code_change": acknowledgement}
                 if self._config_override
                 else acknowledgement
             )
@@ -4451,10 +4506,10 @@ class ClusterWorkspace(ResearchWorkspace):
                     "No eligible storage to remove",
                     confirmation_text(
                         {
-                            "reason": preview.get("blocked_reason") or "No obsolete cache entries.",
+                            "reason": preview.get("blocked_reason") or "No safely reclaimable files.",
                             "ownership_issues": preview.get("reference_issues", []),
                             "protected_entries": len(preview.get("protected_items", ())),
-                            "next_action": "Use Storage → Repair references to inspect exact abandoned references. No deletion was started.",
+                            "next_action": "To remove whole terminal Job directories, go to Work or Studies, filter by cluster and choose Delete selected…. To inspect ownership blockers, use Storage → Repair references. No deletion was started.",
                         }
                     ),
                 )
@@ -4479,7 +4534,7 @@ class ClusterWorkspace(ResearchWorkspace):
                         "published datasets, scientific results and unpublished artifacts",
                         "recovery checkpoints and referenced environments",
                     ],
-                    "effect": "Rechecks current ownership before removing reconstructible or verified redundant bytes. Does not delete Job history.",
+                    "effect": "Compacts safe terminal Job files and removes eligible cache. Never deletes entire Job directories or history. Use Work or Studies → Delete selected… for that.",
                 },
             ),
             self._apply_storage_clear,

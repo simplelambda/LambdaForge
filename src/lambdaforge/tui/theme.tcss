@@ -779,6 +779,43 @@ ResearchWorkspace DataTable {
     scrollbar-color-active: $accent;
 }
 
+.batch-browser-actions {
+    height: auto;
+}
+
+.batch-browser-actions Button {
+    margin-right: 1;
+    min-width: 0;
+    padding: 0 1;
+    height: 1;
+    min-height: 1;
+}
+
+.batch-mark-status {
+    color: $text-muted;
+    height: auto;
+    margin-bottom: 1;
+}
+
+DeletableDataScreen #screen-loading {
+    height: 1;
+}
+
+DeletableDataScreen #screen-status {
+    max-height: 2;
+    overflow-y: auto;
+}
+
+Screen.short DeletableDataScreen #screen-detail {
+    display: none;
+}
+
+Screen.short DeletableDataScreen .screen-title,
+Screen.short DeletableDataScreen .status-line,
+Screen.short DeletableDataScreen .batch-mark-status {
+    margin-bottom: 0;
+}
+
 #exact-preview {
     height: auto;
     padding: 1;

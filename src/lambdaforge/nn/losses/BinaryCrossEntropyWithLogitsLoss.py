@@ -9,6 +9,7 @@ import torch
 import torch.nn.functional as F
 
 from lambdaforge.nn.losses.Loss import Loss
+from lambdaforge.nn.losses.observations import observed_values, reduce_observations
 from lambdaforge.nn.losses.Reduction import Reduction
 
 
@@ -31,6 +32,12 @@ class BinaryCrossEntropyWithLogitsLoss(Loss):
         Optional positive class weights. Sequences are convenient in YAML.
     name : str
         Unique log name, useful when configuring multiple BCE terms.
+    mask_key : str | None
+        Optional Boolean observation mask, with the same shape as the labels.
+    sample_weight_key : str | None
+        Optional [N] weights; mean reduction divides by observed elements, not batch weight.
+    empty : str
+        Error on a batch without supervision by default; "zero" explicitly contributes zero.
     """
 
     def __init__(
@@ -41,12 +48,19 @@ class BinaryCrossEntropyWithLogitsLoss(Loss):
         reduction: Reduction | str = Reduction.MEAN,
         pos_weight: torch.Tensor | Sequence[float] | None = None,
         name: str = "binary_cross_entropy_with_logits",
+        *,
+        mask_key: str | None = None,
+        sample_weight_key: str | None = None,
+        empty: str = "error",
     ) -> None:
         super().__init__(name=name, weight=weight)
 
         self.output_key = output_key
         self.target_key = target_key
         self.reduction = Reduction.from_value(reduction)
+        if empty not in {"error", "zero"}:
+            raise ValueError("empty must be 'error' or 'zero'.")
+        self.mask_key, self.sample_weight_key, self.empty = mask_key, sample_weight_key, empty
 
         resolved_pos_weight = (
             None
@@ -66,15 +80,25 @@ class BinaryCrossEntropyWithLogitsLoss(Loss):
     ) -> torch.Tensor:
         del context
 
-        logits = outputs[self.output_key]
-        target = batch[self.target_key].to(dtype=logits.dtype)
+        logits, target = outputs[self.output_key], batch[self.target_key]
+        pos_weight = (
+            None
+            if self.pos_weight is None
+            else self.pos_weight.to(device=logits.device, dtype=logits.dtype)
+        )
+        if self.mask_key is not None or self.sample_weight_key is not None:
+            logits, target, mask = observed_values(logits, target, batch, self.mask_key)
+            loss = F.binary_cross_entropy_with_logits(
+                logits, target, pos_weight=pos_weight, reduction="none"
+            )
+            return self.weight * reduce_observations(
+                loss, mask, batch, self.sample_weight_key, self.reduction, self.empty
+            )
 
         loss = F.binary_cross_entropy_with_logits(
             logits,
-            target,
-            pos_weight=(
-                None if self.pos_weight is None else self.pos_weight.to(dtype=logits.dtype)
-            ),
+            target.to(device=logits.device, dtype=logits.dtype),
+            pos_weight=pos_weight,
             reduction=self.reduction.value,
         )
         return self.weight * loss

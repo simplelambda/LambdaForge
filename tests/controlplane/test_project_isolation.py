@@ -242,10 +242,11 @@ def test_detached_request_preserves_project_and_resolved_storage(
         ConfigurationDescriptor,
         "from_path",
         staticmethod(
-            lambda _path: SimpleNamespace(
+            lambda _path, **_options: SimpleNamespace(
                 scientific_identity="sha256:test",
                 name="same-work",
                 job_type="work",
+                dataset_input_ids={},
                 metadata=lambda: {"source_config_path": str(source)},
             )
         ),

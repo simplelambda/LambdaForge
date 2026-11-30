@@ -272,6 +272,8 @@ def build_parser() -> argparse.ArgumentParser:
     for name in ("validate", "explain"):
         item = commands.add_parser(name, help=f"{name.title()} current Work YAML.")
         item.add_argument("config", type=Path)
+        item.add_argument("--on", help="Check dataset placement on this cluster.")
+        item.add_argument("--clusters", type=Path)
         item.add_argument("--json", action="store_true")
 
     run = commands.add_parser("run", help="Execute one Work configuration.")
@@ -302,6 +304,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Bind a historical result/product input without editing YAML.",
     )
     run.add_argument("--resume-study-path", type=Path, help=argparse.SUPPRESS)
+    run.add_argument("--accept-operational-changes", action="store_true", help=argparse.SUPPRESS)
     run.add_argument(
         "--accept-code-change",
         action="store_true",
@@ -391,6 +394,15 @@ def build_parser() -> argparse.ArgumentParser:
     clean.add_argument("--on", default="local")
     clean.add_argument("--apply", action="store_true")
     clean.add_argument(
+        "--environment",
+        action="append",
+        default=[],
+        help=(
+            "Select an exact environment identity for reference-aware cleanup; repeatable, "
+            "implies --environments-only."
+        ),
+    )
+    clean.add_argument(
         "--environments-only",
         action="store_true",
         help="Collect only obsolete environment caches; do not compact Jobs or checkpoints.",
@@ -421,6 +433,14 @@ def build_parser() -> argparse.ArgumentParser:
     repair.add_argument("--release-build", action="append", default=[])
     repair.add_argument("--apply", action="store_true")
     repair.add_argument("--json", action="store_true")
+    gpu_repair = storage_commands.add_parser(
+        "reconcile-gpu", help="Preview GPU startup reservations; release only proven orphans."
+    )
+    gpu_repair.add_argument("--on", default="local")
+    gpu_repair.add_argument("--job", help="Limit to an exact Job ID in this project.")
+    _cluster_selector(gpu_repair)
+    gpu_repair.add_argument("--apply", action="store_true")
+    gpu_repair.add_argument("--json", action="store_true")
 
     clusters = commands.add_parser("clusters", help="Manage execution targets.")
     clusters.add_argument("--catalog", type=Path)
@@ -570,6 +590,11 @@ def build_parser() -> argparse.ArgumentParser:
     retry.add_argument("job_id")
     retry.add_argument("--dry-run", action="store_true")
     retry.add_argument("--accept-code-change", action="store_true")
+    retry.add_argument(
+        "--accept-operational-changes",
+        action="store_true",
+        help="Approve reviewed Study concurrency or single-Work allocation guard changes.",
+    )
     retry.add_argument("--config", type=Path, help="Verify and use a relocated recovery YAML.")
     reconcile = job_commands.add_parser("reconcile")
     reconcile.add_argument("--cluster")
@@ -593,6 +618,11 @@ def build_parser() -> argparse.ArgumentParser:
         item.add_argument("--dry-run", action="store_true")
         item.add_argument("--json", action="store_true")
         if operation == "retry":
+            item.add_argument(
+                "--accept-operational-changes",
+                action="store_true",
+                help="Approve reviewed Study concurrency or single-Work allocation guard changes.",
+            )
             item.add_argument(
                 "--config", type=Path, help="Verify and use a relocated recovery YAML."
             )
@@ -686,6 +716,15 @@ def build_parser() -> argparse.ArgumentParser:
     members.add_argument("dataset")
     members.add_argument("--on", default="local")
     members.add_argument("--partition", action="append", default=[])
+    members.add_argument("--query", default="", help="Search member IDs and display labels.")
+    members.add_argument(
+        "--filters", help="JSON array of conjunctive scope.field metadata predicates."
+    )
+    members.add_argument(
+        "--facets",
+        action="store_true",
+        help="Include bounded scalar filter domains from the whole index.",
+    )
     members.add_argument("--offset", type=int, default=0)
     members.add_argument("--limit", type=int, default=100)
     members.add_argument("--json", action="store_true")

@@ -91,6 +91,8 @@ class SklearnEstimator:
         spec = self.ALGORITHMS[self.algorithm]
         return {
             "fit": True,
+            "fit_sample_weight": True,
+            "multioutput": self.algorithm.startswith(("decision_tree", "random_forest")),
             "predict": True,
             "predict_proba": spec[3]
             or (self.algorithm == "svc" and self.parameters.get("probability") is True),
@@ -99,7 +101,8 @@ class SklearnEstimator:
             "device": "cpu",
         }
 
-    def fit(self, x: Any, y: Any) -> SklearnEstimator:
+    def fit(self, x: Any, y: Any, *, sample_weight: Any = None) -> SklearnEstimator:
+        """Fit with native sklearn sample weights; multioutput follows backend semantics."""
         try:
             module, name, seeded, _ = self.ALGORITHMS[self.algorithm]
             cls = getattr(importlib.import_module(module), name)
@@ -117,7 +120,12 @@ class SklearnEstimator:
         from threadpoolctl import threadpool_limits
 
         with threadpool_limits(limits=self.threads):
-            self._estimator = cls(**parameters).fit(x, y)
+            model = cls(**parameters)
+            self._estimator = (
+                model.fit(x, y)
+                if sample_weight is None
+                else model.fit(x, y, sample_weight=sample_weight)
+            )
         return self
 
     def predict(self, x: Any) -> Any:

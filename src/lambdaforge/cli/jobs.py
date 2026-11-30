@@ -171,6 +171,7 @@ def run_job_command(arguments: argparse.Namespace) -> int:
         selected_job_id,
         dry_run=arguments.dry_run,
         accept_code_change=arguments.accept_code_change,
+        accept_operational_changes=getattr(arguments, "accept_operational_changes", False),
         config=getattr(arguments, "config", None),
     )
     print(json.dumps(handle.to_dict(), indent=2))

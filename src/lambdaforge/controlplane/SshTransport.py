@@ -11,7 +11,9 @@ from pathlib import Path
 
 from lambdaforge.controlplane.BinaryCommand import BinaryCommand, subprocess_stream
 from lambdaforge.controlplane.CommandResult import CommandResult
+from lambdaforge.controlplane.RemoteCommandInterrupted import RemoteCommandInterrupted
 from lambdaforge.controlplane.RemoteCommandTimeout import RemoteCommandTimeout
+from lambdaforge.controlplane.SecretRedactor import SecretRedactor
 from lambdaforge.controlplane.SshConnectionPolicy import SshConnectionPolicy
 from lambdaforge.controlplane.Transport import Transport
 
@@ -91,7 +93,19 @@ class SshTransport(Transport):
                 timeout=deadline,
             )
         except subprocess.TimeoutExpired as error:
-            raise RemoteCommandTimeout(remote, float(deadline or 0)) from error
+            failure = RemoteCommandTimeout(remote, float(deadline or 0))
+            for name in ("stdout", "stderr"):
+                captured = getattr(error, name, None) or ""
+                if isinstance(captured, bytes):
+                    captured = captured.decode("utf-8", errors="replace")
+                setattr(failure, name, SecretRedactor.redact(captured))
+            raise failure from error
+        if completed.returncode == 255:
+            raise RemoteCommandInterrupted(
+                "OpenSSH transport exit 255 (remote outcome unconfirmed)",
+                stdout=completed.stdout,
+                stderr=completed.stderr,
+            )
         return CommandResult(completed.returncode, completed.stdout, completed.stderr)
 
     @staticmethod

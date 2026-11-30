@@ -41,7 +41,15 @@ class ProjectWheelBuilder:
         if not pyproject.is_file():
             raise FileNotFoundError(f"Managed deployment requires {pyproject}.")
         identity = CodeIdentity.capture(project).to_dict()
-        payload = json.dumps(identity, sort_keys=True).encode("utf-8") + pyproject.read_bytes()
+        # Tool-only metadata can invalidate the build cache without changing installed contents.
+        # Keep backend-supported ZIP timestamps stable so equivalent wheels retain exact identity.
+        epoch = os.environ.get("SOURCE_DATE_EPOCH", "315532800")
+        payload = (
+            json.dumps({"code": identity, "source_date_epoch": epoch}, sort_keys=True).encode(
+                "utf-8"
+            )
+            + pyproject.read_bytes()
+        )
         key = hashlib.sha256(payload).hexdigest()[:24]
         destination = self.root / key
         wheels = tuple(destination.glob("*.whl")) if destination.is_dir() else ()
@@ -63,6 +71,7 @@ class ProjectWheelBuilder:
             capture_output=True,
             text=True,
             shell=False,
+            env={**os.environ, "SOURCE_DATE_EPOCH": epoch},
         )
         if completed.returncode:
             raise RuntimeError(f"Could not build exact project wheel: {completed.stderr.strip()}")

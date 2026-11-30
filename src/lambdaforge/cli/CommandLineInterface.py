@@ -261,13 +261,28 @@ class CommandLineInterface:
             else:
                 print(cls._resolved_configuration(payload))
             return 0
-        if arguments.command == "validate":
-            validation = WorkConfig.validate_file(arguments.config)
-            cls._render(validation.to_dict(), validation.summary(), arguments.json)
-            return 0 if validation.valid else 2
-        if arguments.command == "explain":
-            config = WorkConfig.from_yaml(arguments.config)
-            payload = config.explanation()
+        if arguments.command in {"validate", "explain"}:
+            from lambdaforge.controlplane.ResultDependencyPlanner import ResultDependencyPlanner
+            from lambdaforge.data.DatasetService import DatasetService
+
+            lookup = DatasetService.work_input_lookup(
+                arguments.config, cluster=arguments.on, catalog_path=arguments.clusters
+            )
+            catalog = ClusterCatalog.load(
+                arguments.clusters, project=ProjectContext.discover(arguments.config)
+            )
+            planner = ResultDependencyPlanner(JobService(catalog), arguments.on or "local")
+            with planner.activate():
+                if arguments.command == "validate":
+                    validation = WorkConfig.validate_file(arguments.config, dataset_lookup=lookup)
+                    cls._render(
+                        {**validation.to_dict(), "result_inputs": planner.report},
+                        validation.summary() + cls._result_input_summary(planner.report),
+                        arguments.json,
+                    )
+                    return 0 if validation.valid else 2
+                config = WorkConfig.from_yaml(arguments.config, dataset_lookup=lookup)
+            payload = {**config.explanation(), "result_inputs": planner.report}
             cls._render(payload, cls._explanation(payload), arguments.json)
             return 0
         if arguments.command == "run":
@@ -362,12 +377,38 @@ class CommandLineInterface:
             return 0
         if arguments.command == "clean":
             plan = StorageService(ClusterCatalog.load(arguments.clusters)).gc(
-                arguments.on, apply=arguments.apply, environments_only=arguments.environments_only
+                arguments.on,
+                apply=arguments.apply,
+                environments_only=arguments.environments_only,
+                **({"environment_ids": arguments.environment} if arguments.environment else {}),
             )
             cls._render(plan.to_dict(), cls._clean_summary(plan.to_dict()), arguments.json)
             return 0
         if arguments.command == "storage":
             storage_service = StorageService(ClusterCatalog.load(arguments.clusters))
+            if arguments.storage_command == "reconcile-gpu":
+                report = storage_service.reconcile_gpu(
+                    arguments.on, job_id=arguments.job, apply=arguments.apply
+                )
+                phase = "apply" if arguments.apply else "preview"
+                lines = [f"GPU reservation reconciliation ({phase})"]
+                for row in report["reservations"]:
+                    amount = row["startup_bytes"] / (1024 ** 3)
+                    unknown = row.get("unresolved_process_count")
+                    lines.append(
+                        f"{row['action']}: {row['reservation']} · {row['job']} · {row['gpu']} "
+                        f"· {amount:.2f} GiB · {row['reason']}"
+                        + (f" ({unknown} unresolved processes)" if unknown else "")
+                    )
+                    if row.get("unresolved_pids"):
+                        pids = ", ".join(map(str, row["unresolved_pids"]))
+                        lines.append("  Unresolved PIDs on host: " + pids)
+                if report["busy"]:
+                    lines.append(f"{len(report['busy'])} admission locks busy; retry the preview.")
+                if not report["reservations"]:
+                    lines.append("No matching reservations were verified.")
+                cls._render(report, "\n".join(lines), arguments.json)
+                return 0
             if arguments.storage_command == "repair":
                 repair = storage_service.repair(
                     arguments.on,
@@ -477,34 +518,48 @@ class CommandLineInterface:
         if queued and supervised:
             raise ValueError("A supervised scientific child cannot enqueue itself.")
         if supervised or (arguments.on == "local" and arguments.dry_run):
+            from contextlib import ExitStack
+
+            from lambdaforge.controlplane.JobService import JobService
+            from lambdaforge.controlplane.ResultDependencyPlanner import ResultDependencyPlanner
             from lambdaforge.work.runner import WorkRunner
 
-            config = WorkConfig.from_yaml(
-                arguments.config,
-                input_pins=getattr(arguments, "input_pins", None),
-                input_bindings=bindings,
-            )
+            planner = None
             target_capacity: Mapping[str, Any] | None = None
-            if arguments.dry_run and not supervised:
-                from lambdaforge.controlplane.ControlPlaneFactory import ControlPlaneFactory
-                from lambdaforge.controlplane.TargetCapacity import check_target_capacity
-
-                profile = ClusterCatalog.load(arguments.clusters).get("local")
-                target_capacity = check_target_capacity(
-                    profile, ControlPlaneFactory().transport(profile), config.resources.gpu_count
+            with ExitStack() as read_scope:
+                if arguments.dry_run and not supervised:
+                    catalog = ClusterCatalog.load(arguments.clusters)
+                    planner = ResultDependencyPlanner(JobService(catalog), "local")
+                    read_scope.enter_context(planner.activate())
+                config = WorkConfig.from_yaml(
+                    arguments.config,
+                    input_pins=getattr(arguments, "input_pins", None),
+                    input_bindings=bindings,
                 )
-            outcome = WorkRunner().run(
-                config,
-                dry_run=arguments.dry_run,
-                rerun=arguments.rerun,
-                restart=arguments.restart,
-                resume_execution=getattr(arguments, "resume_execution", None),
-                resume_study_path=getattr(arguments, "resume_study_path", None),
-                accept_code_change=getattr(arguments, "accept_code_change", False),
-            )
+                if planner is not None:
+                    from lambdaforge.controlplane.TargetCapacity import check_target_capacity
+
+                    profile = catalog.get("local")
+                    target_capacity = check_target_capacity(
+                        profile, planner.jobs.factory.transport(profile), config.resources.gpu_count
+                    )
+                outcome = WorkRunner().run(
+                    config,
+                    dry_run=arguments.dry_run,
+                    rerun=arguments.rerun,
+                    restart=arguments.restart,
+                    resume_execution=getattr(arguments, "resume_execution", None),
+                    resume_study_path=getattr(arguments, "resume_study_path", None),
+                    accept_code_change=getattr(arguments, "accept_code_change", False),
+                    accept_operational_changes=getattr(
+                        arguments, "accept_operational_changes", False
+                    ),
+                )
             payload = outcome.to_dict()
             if arguments.dry_run:
                 payload["target_capacity"] = target_capacity
+                if planner is not None and planner.report:
+                    payload["result_inputs"] = planner.report
                 if queued:
                     payload["execution_queue"] = queue_preview
             if arguments.json:
@@ -516,11 +571,18 @@ class CommandLineInterface:
                 )
                 if arguments.dry_run:
                     print(CommandLineInterface._explanation(config.explanation()))
+                    if planner is not None:
+                        print(CommandLineInterface._result_input_summary(planner.report))
                     print(CommandLineInterface._capacity_summary(target_capacity))
             return 0 if payload.get("status", "succeeded") == "succeeded" else 4
         if any(
             getattr(arguments, option, None)
-            for option in ("resume_execution", "resume_study_path", "accept_code_change")
+            for option in (
+                "resume_execution",
+                "resume_study_path",
+                "accept_code_change",
+                "accept_operational_changes",
+            )
         ):
             raise ValueError("Use 'lf retry SELECTOR' to recover a managed Study.")
         run_arguments = tuple(
@@ -543,8 +605,12 @@ class CommandLineInterface:
             )
             payload = {"job": handle.to_dict(), "bundle": bundle.to_dict()}
             if arguments.dry_run:
-                payload["preflight"] = WorkConfig.from_yaml(
-                    arguments.config, input_bindings=bindings
+                payload["preflight"] = bundle.configuration_preview or WorkConfig.from_yaml(
+                    arguments.config,
+                    input_bindings=bindings,
+                    dataset_lookup=(
+                        bundle.dataset_input_ids.__getitem__ if bundle.dataset_input_ids else None
+                    ),
                 ).preflight()
                 payload["target_capacity"] = plane.jobs.store.get(handle.job_id).metadata.get(
                     "target_capacity"
@@ -570,11 +636,16 @@ class CommandLineInterface:
             + str(payload.get("job_id", payload))
         )
         if arguments.dry_run and not arguments.json:
-            print(
-                CommandLineInterface._explanation(
-                    WorkConfig.from_yaml(arguments.config, input_bindings=bindings).explanation()
+            if bundle.result_plan:
+                print(CommandLineInterface._result_input_summary(bundle.result_plan))
+            else:
+                print(
+                    CommandLineInterface._explanation(
+                        WorkConfig.from_yaml(
+                            arguments.config, input_bindings=bindings
+                        ).explanation()
+                    )
                 )
-            )
             print(CommandLineInterface._capacity_summary(payload.get("target_capacity")))
         return 0
 
@@ -697,6 +768,7 @@ class CommandLineInterface:
                             managed.primary_job_id,
                             dry_run=arguments.dry_run,
                             accept_code_change=arguments.accept_code_change,
+                            accept_operational_changes=arguments.accept_operational_changes,
                             config=getattr(arguments, "config", None),
                         )
                         .to_dict()
@@ -722,6 +794,7 @@ class CommandLineInterface:
                         Path(str(local_record["execution_dir"])) if is_study else None
                     ),
                     accept_code_change=arguments.accept_code_change,
+                    accept_operational_changes=arguments.accept_operational_changes,
                 )
                 payload = outcome.to_dict()
                 if arguments.dry_run and is_study:
@@ -773,10 +846,16 @@ class CommandLineInterface:
                     dry_run=arguments.dry_run,
                     accept_code_change=arguments.accept_code_change,
                     config=getattr(arguments, "config", None),
+                    accept_operational_changes=arguments.accept_operational_changes,
                 ).to_dict()
         else:
             payload = works.cancel(arguments.selector)
-        print(json.dumps(payload, indent=2) if arguments.json else json.dumps(payload, indent=2))
+        if arguments.command == "show" and not arguments.json:
+            from lambdaforge.runtime.AdmissionDiagnostics import study_admission_lines
+
+            for line in study_admission_lines(payload.get("study") or {}, payload.get("state", "")):
+                print(line)
+        print(json.dumps(payload, indent=2))
         return 0
 
     @staticmethod
@@ -985,6 +1064,20 @@ class CommandLineInterface:
         return "Target capacity not checked: no reliable direct-host inventory is available."
 
     @staticmethod
+    def _result_input_summary(rows: Sequence[Mapping[str, Any]]) -> str:
+        lines = []
+        for row in rows:
+            lines.append(
+                f"{row['execution']} · {row['evidence_id']} · {row['cluster']} · {row['placement']}"
+            )
+            lines.extend(
+                f"  {item['run_id']} / Attempt {item['attempt']}: "
+                f"{item['name']} ({item['size_bytes']} bytes)"
+                for item in row.get("artifacts", ())
+            )
+        return "\nHistorical inputs:\n" + "\n".join(lines) if lines else ""
+
+    @staticmethod
     def _explanation(payload: Mapping[str, Any]) -> str:
         lines = [f"Work: {payload['name']}", f"Planned Runs: {payload['planned_runs']}"]
         for level_number, level in enumerate(payload["levels"], 1):
@@ -1043,7 +1136,9 @@ class CommandLineInterface:
                 f"Outer scheduler ceiling: {seconds / 3600:g} hours ({seconds / 86400:g} days)."
             )
         lines.append(str(facts.get("target_capacity", "")))
-        return "\n".join(lines)
+        return "\n".join(lines) + CommandLineInterface._result_input_summary(
+            payload.get("result_inputs", ())
+        )
 
     @staticmethod
     def _resolved_configuration(payload: Mapping[str, Any]) -> str:
