@@ -12,6 +12,8 @@ from typing import Any
 
 @dataclass(frozen=True)
 class ResourceSafetyPolicy:
+    """Safety profile governing admission margins and telemetry TTLs."""
+
     profile: str = "balanced"
     telemetry_ttl: float = 5.0
     admission_ttl: float = 0.5

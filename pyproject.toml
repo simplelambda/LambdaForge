@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "lambdaforge"
 dynamic = ["version"]
-description = "Managed scientific Work runtime for reproducible local and cluster research."
+description = "General-purpose computational research framework for reproducible local and cluster investigations."
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [{ name = "SimpleLambda" }]
@@ -14,48 +14,23 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Scientific/Engineering",
 ]
 dependencies = [
-    "lightning>=2.2,<3",
     "jsonschema>=4.21",
-    "numpy>=2.2.1,<2.5",
+    "numpy>=1.24,<2.5",
     "packaging>=23",
     "psutil>=5.9",
     "PyYAML>=6",
     "threadpoolctl>=3.2",
-    "textual>=8.2,<9",
-    "textual-plot>=0.10.1,<0.11",
     "tomli>=2",
-    "torch>=2.3",
-    "torchmetrics>=1.2",
     "pywin32>=306; platform_system == 'Windows'",
 ]
 
 [project.optional-dependencies]
 sql-postgresql = ["psycopg[binary]>=3.2,<4"]
-estimators = ["scikit-learn>=1.3,<2"]
-evaluation = ["scipy>=1.11,<2"]
-estimator-persistence = ["scikit-learn>=1.3,<2", "skops>=0.10,<1"]
-graph-directional = [
-    "scipy>=1.11,<2",
-]
 agents = [
     "mcp>=2.3,<2.4",
-]
-mlflow = [
-    "mlflow>=2.10",
-]
-tensorboard = [
-    "tensorboard>=2.14",
-]
-wandb = [
-    "wandb>=0.16",
-]
-tracking = [
-    "mlflow>=2.10",
-    "tensorboard>=2.14",
-    "wandb>=0.16",
 ]
 s3 = [
     "boto3>=1.34",
@@ -64,14 +39,9 @@ cluster-password = [
     "keyring>=25",
     "paramiko>=3.4",
 ]
-clustering = [
-    "scikit-learn>=1.3,<2",
-]
-optimal-transport = [
-    "POT>=0.9.6,<0.10",
-]
 adaptive-hpo = [
-    "botorch>=0.17,<1",
+    "botorch>=0.16,<1",
+    "torch>=2.3",
 ]
 analysis-report = [
     "plotly>=7,<8",
@@ -85,7 +55,6 @@ dev = [
     "pytest>=8",
     "pytest-cov>=5",
     "ruff>=0.15",
-    "scikit-learn>=1.3,<2",
     "types-psutil>=7",
     "types-pywin32>=308",
     "types-jsonschema>=4.23",
@@ -105,7 +74,6 @@ version = { attr = "lambdaforge._version.VERSION" }
 
 [tool.setuptools.package-data]
 lambdaforge = [
-    "catalog/*.json",
     "agents/assets/consumer/*.md",
     "agents/assets/examples/*.md",
     "agents/assets/examples/*.py",
@@ -114,7 +82,6 @@ lambdaforge = [
     "agents/assets/skills/*/references/*.md",
     "analysis/assets/*.js",
     "schemas/*.json",
-    "tui/*.tcss",
 ]
 
 [tool.setuptools.data-files]
@@ -130,20 +97,7 @@ lambdaforge = [
 ]
 "share/lambdaforge/examples" = [
     "examples/isolated_tools.toml",
-    "examples/table-schema.json",
-    "examples/table-preview.json",
-    "examples/tabular_preview.py",
-    "examples/tabular_preview.yaml",
-    "examples/visual_research.py",
-    "examples/visual_prepare.yaml",
-    "examples/visual_train.yaml",
-    "examples/visual_search.yaml",
-    "examples/sample-schema.json",
-    "examples/graph_encoders.py",
-    "examples/graph_operator_controls.py",
     "examples/agent_gui.py",
-    "examples/clustering.py",
-    "examples/fgw.py",
     "examples/lambdaforge.clusters.yaml",
     "examples/input.txt",
     "examples/work.py",
@@ -153,10 +107,13 @@ lambdaforge = [
     "examples/search.yaml",
     "examples/conditional-sweep.yaml",
     "examples/monitor.json",
+    "examples/result_dependency.py",
+    "examples/result-producer.yaml",
 ]
 "share/lambdaforge/docs" = [
     "docs/MANUAL.md",
     "docs/MANUAL.es.md",
+    "docs/MIGRATION_PLAN.md",
 ]
 "share/lambdaforge/docs/ai" = [
     "docs/ai/IMPLEMENTATION.md",
@@ -214,7 +171,10 @@ module = [
     "jsonschema",
     "jsonschema.*",
     "plotly.*",
-    "textual_plot.*",
+    "lambdatrain",
+    "lambdatrain.*",
+    "lambdamodels",
+    "lambdamodels.*",
     "win32api",
     "win32con",
     "win32job",

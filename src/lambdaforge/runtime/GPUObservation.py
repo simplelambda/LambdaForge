@@ -41,6 +41,8 @@ class GPUObservationUnavailable(RuntimeError):
 
 @dataclass(frozen=True)
 class GPUObservationPolicy:
+    """Caching TTLs and polling intervals for physical GPU telemetry observation."""
+
     telemetry_ttl: float = 5.0
     admission_ttl: float = 0.5
     minimum_interval: float = 0.25

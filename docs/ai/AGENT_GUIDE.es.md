@@ -20,7 +20,7 @@ runtime ni rutas de compatibilidad. No conviertas el YAML actual en una fachada 
 ## Rutas rápidas
 
 La réplica de datasets usa `lf datasets replicate NOMBRE@VERSION --source ORIGEN --destination
-DESTINO [--route auto|direct|relay] [--apply]` o Dataset → Replicate en consola. Es preview/apply,
+DESTINO [--route auto|direct|relay] [--apply]`. Es preview/apply,
 tar/gzip comprimido, preferentemente SSH directo fiable sin forwarding de credenciales; fallback
 stream autenticado por controlador sin archivos intermedios locales. Verifica ambos extremos,
 staging/rutas seguras, admisión en destino, publicación bajo lock y registra ambos índices.
@@ -37,8 +37,8 @@ SSH real entre clústeres. Admite placements antiguos registrados.
 | Ejecutar | `lf run CONFIG [--on CLUSTER]` |
 | Study Fleet fixed/pareado limitado | `lf run CONFIG --on-fleet FLEET`; límites de control plane abajo |
 | Nueva Execution deliberada | `lf run CONFIG --rerun` |
-| Operación interactiva | `lf` sin argumentos (Consola en TTY) |
-| Monitorizar | Consola de investigación; `lf overview --json` |
+| Operación interactiva | `lf` sin argumentos o `lf --help` |
+| Monitorizar | `lf overview --json` |
 | Operar Work | `lf show/logs/cancel/retry/delete SELECTOR`; Run: `show/logs WORK --run CLAVE` |
 | Jobs de bajo nivel | `lf jobs list/show/logs/cancel/retry/delete/clear`; `lf doctor --on CLUSTER` |
 | Datasets | `lf datasets list/show/verify/stats/members/diff/materialize/replicate/delete` |
@@ -47,7 +47,7 @@ SSH real entre clústeres. Admite placements antiguos registrados.
 | Equivalencia durable explícita de datasets | `lambdaforge.data.DatasetEquivalenceCertificate`; `docs/MANUAL.es.md#guide-dataset-reconstruction` |
 | Importar evidencia, no ejecutar | `lf import PACKAGE [--apply]`; `docs/MANUAL.es.md#guide-products` |
 | Resultados | `lf results list/show/compare/analyze/report/replay`; Study portable: `lf export SELECTOR --output DIR` |
-| Perfiles de clúster | Consola; `lf clusters add/set/unset/...` para automatización |
+| Perfiles de clúster | `lf clusters add/set/unset/...` para automatización |
 | Consultar/reconciliar almacenamiento | `lf storage status/reconcile [--on CLUSTER]`; reconcile `--apply` solo actualiza inventario |
 | Limpiar almacenamiento seguro | `lf clean`; aplicar con `--apply` |
 
@@ -106,8 +106,7 @@ objective/analysis raíz ignorados. Preflight distingue presupuesto del Study de
 solicitudes imposibles; los grants del scheduler/launcher siguen siendo autoridad del runtime.
 Guía: docs/MANUAL.es.md#guide-conditional-studies.
 
-Un Study adaptativo, de seeds repetidas o sweep fijo se recupera con `lf retry STUDY` o
-**Resume Study…** en su ventana. `--dry-run --json` explica Runs reutilizadas, reintentadas y
+Un Study adaptativo, de seeds repetidas o sweep fijo se recupera con `lf retry STUDY`. `--dry-run --json` explica Runs reutilizadas, reintentadas y
 pendientes sin lanzar. Diseños fijos usan registros propios de Execution/diseño/Attempts, nunca
 requieren ni inventan `hpo-control/state.json`; los adaptativos sí lo requieren. Restaura el
 namespace de seeds original antes de replanificar el nuevo Job; no reemplaces valores authored
@@ -181,12 +180,7 @@ los logs y la procedencia se guarda exclusivamente en `environment.json`.
 
 `print()` y el `logging` estándar aparecen en los logs del Job. Usa `self.log()` para narración
 humana con fecha y vaciado inmediato, `self.progress.update()` para avance y `metrics.log()` para
-evidencia numérica. La Consola presenta modelos de lectura acotados para Work, Studies y Results;
-no coloques ficheros de resultado, llamadas al proveedor ni lógica científica en widgets. Los
-agentes usan `lf overview --json`, `lf logs` y
-`lf jobs clear [--apply]`, nunca parsean el TUI; `work.items[].attempt_history` conserva los IDs
-para automatización. Las rutas del proveedor local pertenecen al Job
-durable y no se recalculan desde el directorio actual del observador.
+evidencia numérica. Usa las vistas acotadas de la API o `lf overview --json`, `lf logs` y `lf jobs clear [--apply]`. `work.items[].attempt_history` conserva los IDs. Las rutas del proveedor pertenecen al Job y no dependen del directorio del observador.
 Los estudios de parámetros son Works ordinarios con `search` o varias `seeds`, no un tipo
 específico de entreno. `work.items[].study_expected` existe antes de la telemetría de ejecución y
 `study` deja de ser nulo cuando el worker actual publica su índice acotado. Los pasos, la
@@ -324,7 +318,7 @@ telemetría guarda índice GPU lógico y token heredado exacto; nunca infieras n
 físicos desde el campo de visualización.
 
 Agrupa evidencia terminada por rung exacto `(candidato,target,maximum)`; nunca promedies fidelidades
-heterogéneas ni enfrentes rungs incompatibles. la Consola de investigación separa diagnósticos marginales/por pares del
+heterogéneas ni enfrentes rungs incompatibles. el análisis separa diagnósticos marginales/por pares del
 snapshot `.surrogate_belief` emitido por el sampler real.
 
 La telemetría de estudio es un modelo de lectura acotado, no otro almacén de resultados. Referencia
@@ -386,11 +380,7 @@ recorded|ari-v3.1|ari-v3-compat|ari-v2-compat --json` usa ResultStore; solo es f
 políticas antiguas son aproximaciones solo de replay, nunca schedulers productivos. Si un Study
 antiguo carece de traza, falla explícitamente sin parsear logs humanos ni fabricar métricas.
 
-El runtime científico nunca depende del renderizado; el widget base `textual-plot` de la Consola
-solo visualiza telemetría acotada. Studies nombra objective, propuestos/planificados, GPU y época
-última/óptima mediante telemetría acotada.
-Lightning elige curvas visibles con `LightningTrainConfig(epoch_chart_include=[...],
-epoch_chart_exclude=[...])` sin perder las restantes. `gpu_mem_mb` es el pico vivo;
+El runtime científico es independiente del renderizado. `gpu_mem_mb` es el pico vivo;
 `gpu_reserved_mb`/`gpu_peak_reserved_mb` diagnostican la caché del allocator. Nunca conviertas esa
 caché reservada en petición del scheduler: el packing usa `resources.gpu_memory` explícito y memoria
 libre del driver para admisión dinámica por Run, y cada Run empaquetado termina su proceso y libera
@@ -419,16 +409,7 @@ mientras un Study adaptativo tras un launcher command puede reducirse a menos to
 `[gpu, env]`. Se cruza siempre con el grant inicial: al revocar un token termina solo su worker
 verificado y reencola esa Run desde checkpoint, sin tocar siblings; si falla el probe no admite
 nuevas Runs y jamás acepta un token físico nuevo.
-La Consola edita el mismo catálogo y servicio de credenciales que los comandos nativos y nunca
-invoca `lf` por subprocess. Direct frente a SLURM decide cómo se lanza el proceso; wrappers/claims
-GPU son la política `gpu_access` separada, por lo que `gpu exec` normalmente usa
-Direct. Los entornos gestionados obsoletos se podan tras activar reemplazo verificado y proteger
-Jobs vivos.
-La modal Add/Edit debe conservar el `ClusterProfile` durable completo: campos guiados para identidad,
-runtime, almacenamiento, SSH y GPU habituales, más YAML Advanced validado para mapas OpenSSH/SLURM
-menos comunes. Antes de persistir atómicamente se revalida con `ClusterProfile.from_mapping`. Nunca
-entra una contraseña en editor/perfil; solo su referencia segura, dejando el secreto al servicio de
-credenciales.
+Direct frente a SLURM selecciona el launcher. La política `gpu_access` es independiente. Usa el catálogo y el servicio de credenciales para editar perfiles y referencias. Protege referencias a entornos de Jobs vivos hasta activar el reemplazo verificado.
 
 Cancelar un Work debe intentar todos sus Jobs activos. La cancelación directa termina y verifica el
 conjunto completo de procesos propios, incluidos workers reparentados/con sesión nueva identificados
@@ -436,13 +417,7 @@ por el marcador exacto heredado; la salida normal del proceso principal aplica l
 Cancelar Job/Attempt conserva alcance estrecho. Nunca permitas que overrides del consumidor
 sustituyan marcadores de ownership del framework.
 
-Antes de añadir un modelo consulta `lambdaforge.nn.models` y la sección 14 del manual. Ya existen
-familias MLP/CNN, grafos/equivariantes, secuencias/Transformer/Conformer, conjuntos, tabular, visión,
-composición, generativos, científicos/implícitos y árboles diferenciables. No añadas un `GNN`
-genérico, alias/factory redundante ni policy de dominio: solo un primitivo reutilizable con contrato
-tensorial preciso y pruebas focalizadas.
-
-## Análisis de estudios y consola
+## Análisis de estudios
 
 Pestañas HTML propias: `outputs.html_section(name, title=..., section=...)` es un fichero gestionado,
 no otro runner/plugin. Solo generar informe lee HTML finalizado propio con fingerprint exacto;
@@ -506,7 +481,7 @@ duro. Calcula `scientific_status` con parámetros e interacciones materiales. Lo
 `diagnostic_metrics` de un objective escalar son evidencia terminal solo visual y nunca afectan al
 HPO ni a la selección.
 
-`lf export SELECTOR --output PADRE` y **Export Study…** en la Consola usan un único servicio de
+`lf export SELECTOR --output PADRE` usa el servicio de
 dominio para exportar el Attempt más reciente en su estado actual. Una Execution exitosa final usa
 `NOMBRE--EXECUTION_ID`; cualquier otro estado crea un snapshot atómico con timestamp y registra
 `status`, `export_kind` y `finalized` en el manifest SHA-256. Incluye solo evidencia persistida al
@@ -520,8 +495,7 @@ default` conserva evidencia científica/decisiones completas, curvas métricas r
 determinista y telemetría de recursos de alta frecuencia resumida; `--profile full` conserva los
 streams crudos. Cada fuente transformada u omitida queda en el manifest con motivo, bytes y
 SHA-256. La transferencia usa ZIP64 comprimido; temporales/extracción del controlador van junto al destino, no a `/tmp`, y
-solo se reutilizan bytes de evidencia temporal propia. El callback publica fases reales. La Consola
-mantiene el export en background y muestra su estado fuera del workspace inicial sin spam.
+solo se reutilizan bytes de evidencia temporal propia. El callback publica fases reales. El servicio mantiene el export en background y muestra su estado fuera del workspace inicial sin spam.
 
 Sin `seeds` se usa el stream `replicate` versionado del proyecto; candidatos comparten ordinal y el
 mínimo por defecto es uno. `seeds` es finito/autoritativo y `replicates` elige un prefijo. La
@@ -557,45 +531,9 @@ seed; nunca sustituye una celda ausente con otra seed. Texto humano y confianza 
 `objective.practical_margin`, ganadores inestables son `NO_CLEAR_PREFERENCE`/`UNRESOLVED`, no
 equivalencia práctica.
 
-`lf` sin argumentos abre la Consola Textual solo en un TTY; sin TTY o con `--json` imprime ayuda.
-Overview separa Cluster, Work ordinario y Study, conserva historial acotado de recursos y no vuelca
-JSON crudo. Las gráficas de recursos y curvas de aprendizaje usan el widget nativo declarado
-`textual-plot`: no añadas otro renderer ni persistas las muestras acotadas de la TUI. El historial
-de recursos usa una ventana fija de cinco minutos y una clave de color externa. Un refresh debe
-conservar panel y clave estable. Clusters
-y Datasets usan tarjetas/secciones semánticas, no JSON de proveedor. Un Work terminal con
-`study_expected` sigue en Studies y usa `study_job_id` para leer el
-Attempt más reciente con telemetría. Las seis pantallas son Overview, Work, Studies, Clusters,
-Datasets y Results. La navegación real es
-`Study -> Trial -> Seed -> Epoch`: Enter/derecha apila y Esc/izquierda o Back desapila. Las migas
-anteriores actúan sobre la misma pila; una lectura remota de Study/Seed muestra carga/error y no
-tablas vacías como evidencia. Seeds conserva
-current/best/final/selection, pruning censurado, páginas de cuatro gráficas seleccionables por ratón
-o `n`/`p`, tabla horizontal con todos los escalares por step, GPU/recursos y
-logs aislados; Analysis consume el JSON persistido. `Ctrl+P` solo anuncia handlers reales: un nombre
-no equivale a paridad. Los widgets llaman servicios Python, el I/O lento sale del event loop y los
-refresh conservan selección/época/scroll. Las acciones destructivas mantienen preview/apply. `lf top`,
-`lf clusters setup` y `lf clusters modify` están retirados; no restaures otra UI.
-Trata `study: null` como evidencia no disponible: abre Study/logs e intenta una recarga acotada, sin
-convertirlo directamente ni degradarlo a Work ordinario.
-Cancelar un Study es una operación sobre el Work semántico y sigue disponible antes de existir
-telemetría. Los fallos recurrentes de refresh/proveedor se muestran inline como estado
-obsoleto/error; nunca producen un aviso emergente en cada intervalo de sondeo.
-Borrar un Study reutiliza el borrado preview-first del Work semántico exacto, con progreso visible;
-rechaza Studies activos hasta cancelarlos y nunca selecciona el objetivo por su nombre visible.
-HPO consume ese mismo análisis: dominios declarados/observados/prometedores, fiabilidad, respuesta
-con incertidumbre/soporte, dispersión, interacciones e historial completo Acción/Trial/Motivo. No
-ajusta otro modelo ni afirma causalidad. Antes de existir un resultado de Execution usa
-`study.hpo_analysis` vivo y acotado mediante el servicio compartido; no ocultes evidencia por faltar
-Results finales. Cambiar de página de métricas restablece límites automáticos; el zoom manual solo
-afecta a la página visible. Las categorías conservan sus etiquetas reales y pulsar un punto/barra
-muestra su valor exacto. La terminal mantiene la incertidumbre numérica sin pseudobandas engañosas;
-exportaciones Plotly opcionales explícitas pueden mostrar intervalos reales, hover, mapas de calor
-y superficies 3D. Las métricas de seed se exportan en un dashboard offline con selector
-agrupado/buscable, máximo de cuatro valores iniciales de objetivo/validación, curvas originales y
-normalizadas por métrica, barras de último valor/cambio, correlaciones al mismo step, relaciones X/Y
-por steps compartidos y estadística descriptiva exacta; las categorías se pliegan y seleccionar
-todas es deliberado. El HTML de Study navega comparación persistida de candidatos, respuestas,
+Usa `lf overview --json` para los registros compactos y `lf show WORK --run CLAVE --json` para telemetría acotada. Conserva la antigüedad de la última observación válida y trata `study: null` como telemetría ausente. Usa identidades exactas y preview/apply para mutaciones.
+
+El HTML de Study navega comparación persistida de candidatos, respuestas,
 interacciones, cobertura, recursos y findings sin ajustar otro surrogate. Los heatmaps ofrecen
 paletas con centro neutral explícito. Las preferencias usan una clave local única por fichero:
 reabrir conserva y regenerar reinicia. Paneles redimensionables, categorías de métricas propias y
@@ -624,20 +562,12 @@ unidades diferentes/desconocidas usan ejes separados salvo normalización visual
 Inbox, búsqueda, catálogo y vistas guardadas validadas consumen datos persistidos. Rutas y límites:
 `docs/MANUAL.es.md#guide-research-analysis` (con equivalente inglés).
 
-La cobertura usa tarjetas/gráficas/tablas
-acotadas, no JSON crudo, y la ayuda
-contextual explica términos estadísticos. Las decisiones se añaden a
-`study/controller-history.jsonl`: conserva `controller.json.recent` acotado, carga el historial
-completo solo bajo demanda y mantiene el tail disponible en Studies antiguos sin ese fichero. Las
-claves de métrica siguen estables; las etiquetas pueden
-configurarse con `LightningTrainConfig.epoch_metric_display_names`, y la UI nunca expone
-`__lambdaforge_utility__` en vez de «Composite selection score». Las marcas de trial van en columna
-separada.
+Las decisiones se añaden a `study/controller-history.jsonl`. Mantén acotado el índice reciente y consulta el historial completo cuando se solicite.
 
 ## Identidad y aislamiento por proyecto
 
 La ruta pública `lf run CONFIG --on-fleet NAME` admite Studies adaptativos nuevos/fixed/repetidos/pareados
-automáticos, coordinador local y miembros managed. Run Work ofrece los mismos destinos.
+automáticos, coordinador local y miembros managed.
 Continuación de checkpoints/fidelity, co-location, recovery/adopción, expansión y export distribuido siguen bloqueados:
 `docs/MANUAL.es.md#guide-coordinated-studies`. No llamar Study coordinado a JobGroups independientes ni crear
 otro optimizer. Dry-run no adquiere grants; pruebas loopback no acreditan SSH/command/SLURM.
@@ -676,14 +606,9 @@ política del centro. Nunca persistas rutas efectivas derivadas en el perfil esc
 solo es visible si su source pertenece al proyecto más cercano y se reconecta mediante rutas de
 proveedor/Work registradas; nunca muevas bytes remotos antiguos implícitamente.
 
-## Contrato de clustering
+## Límites de paquetes científicos
 
-Usa `lambdaforge.clustering`. `KMeans`, `MiniBatchKMeans`, `DBSCAN`, `HDBSCAN` y `Agglomerative`
-comparten `Clusterer.cluster(X) -> ClusteringResult`; sklearn es lazy y opcional mediante
-`lambdaforge[clustering]`. No añadas factory/registro, estimadores backend ni otro tipo Distance.
-Reutiliza `lambdaforge.nn.distances.Distance`, aplica la tabla de capacidades y comprueba memoria
-antes de una matriz O(N²). KMeans y Ward son euclídeos. Escalado, imputación, PCA, parámetros,
-thresholds e interpretación de estabilidad son ciencia explícita del proyecto.
+Clustering, distancias, modelos, aprendizaje y evaluación se definen en el consumidor o en dependencias explícitas como LambdaModels y LambdaTrain. Usa sus APIs públicas.
 
 El productor llama a `outputs.dataset_preflight(...)` antes del cálculo; `datasets preflight` lee
 todos los índices sin modificarlos. `intent="rebuild"` sella un candidato fijado y no registrado.
@@ -736,34 +661,14 @@ changelog; ejecuta pruebas
 focalizadas, `ruff`, `mypy`, una suite local razonable, build de wheel y smoke instalado. Declara de
 forma explícita cualquier test CUDA no ejecutado.
 
-Los logs de Attempts en la Consola de investigación se actualizan automáticamente. Un Work fallido añade tras cualquier
+Los logs de un Work fallido añade tras cualquier
 tail el tipo/mensaje/fase/ruta del resultado persistido; usa `--verbose` o `--debug` para traceback y
-`e` en la TUI, o `--json` para `failure`/`failures` estructurados. Un estudio terminal sin telemetría
+ `--json` para `failure`/`failures` estructurados. Un estudio terminal sin telemetría
 publicada cae a Attempts/logs numerados. Los modelos inmutables que cruzan procesos spawn deben ser
 pickle-safe; nunca expongas un `mappingproxy` crudo en esa frontera. `cache.fetch` reintenta cortes HTTP/chunked/gzip y
 estados transitorios desde temporales no publicados limpios; no añadas workarounds en el consumidor.
 El progreso humano de bootstrap solo usa stderr y no contamina JSON.
-La Consola usa los mismos servicios de dominio en workers, comparte un factory de proveedores,
-serializa operaciones de clúster y pausa probes de recursos durante bootstrap. Su panel de actividad
-muestra fases/tiempo y admite alturas predefinidas o arrastre; el viewport superior conserva altura
-mínima y scroll. Las confirmaciones de mutación y planes modales muestran secciones semánticas
-acotadas, nunca JSON crudo. Las pantallas raíz ocultas no cargan.
-El indicador de carga raíz solo aparece hasta el primer snapshot correcto. Los refresh posteriores
-conservan el último read model, muestran su antigüedad y lo marcan obsoleto si fallan; filas y logs
-acotados de Work se actualizan en vivo con una sola petición activa por vista. Overview debe hacer
-una lectura de inventario por proveedor directo —o solo estados de Jobs activos si el scheduler no
-tiene inventario—, usar contadores del registro local de datasets y
-proyecciones compactas de Job/Study. Las pantallas raíz Work/Studies no deben sondear recursos ni
-datasets. Un Work UNKNOWN no verificable solo puede olvidarse mediante borrado preview/apply del
-historial local; nunca elimina su proceso/workspace remoto no verificado ni lo llama terminal.
-El selector de Run Work filtra YAML; recientes combina el historial local de Jobs con un MRU acotado
-que solo persiste ruta/nombre/fecha locales. Explorar/elegir reciente solo rellena un selector. La
-única acción Submit debe volver a validar, explicar y solo después enviar asíncronamente al clúster
-visible capturado; bloquea repeticiones y muestra cada fase. Nunca trates la presencia en MRU como
-validación; representar el preview es solo diagnóstico y nunca puede impedir un envío ya validado.
-No copies la configuración al estado de consola. Los nombres visibles de Work no son
-claves: usa identidades `work_id` exactas para filas y mutaciones, de forma que ejecuciones
-homónimas simultáneas sean independientes.
+La observación conserva el último snapshot válido con su antigüedad y marca los fallos del proveedor. El inventario debe mantenerse acotado y aislar los registros Job corruptos. Olvidar un Work UNKNOWN exige preview/apply de historial local.
 Los fallos sintácticos YAML deben ser acotados y ligados a la fuente: ruta, línea/columna, fragmento,
 cursor e indicación una sola vez.
 Summary de Dataset puede leer el índice lógico pero nunca recorrer assets; Stats/Integrity son
@@ -775,14 +680,14 @@ La salud operativa usa JobStore nativo y propiedad exacta, separada de ciencia. 
 metadata no actualiza confirmación del proveedor. Aísla registros corruptos por Job para conservar
 observación de los demás; sus entradas de error no crean Jobs ni autorizan pérdida/recovery.
 Fallos de raíz/transporte siguen siendo globales. Inventario fallido no es host vacío saludable;
-UNKNOWN no permite duplicar salvo pérdida de procesos confirmada y reciente. Monitor y consola
+UNKNOWN no permite duplicar salvo pérdida de procesos confirmada y reciente. Monitor y CLI
 comparten servicios; SMTP es TLS opcional, referencias de credenciales y entrega persistida acotada.
 `lf health [JOB] [--refresh] --json`, `lf incidents --json` y `lf monitor` inspeccionan/controlan
 observación independiente, nunca otro runner. Retry single-host acepta `--config` para YAML
 trasladado: compara identidad semántica/namespace original y fija hash entre preview/apply.
 IDs de recuperación enlazan eventos Job; admisión, heartbeat y progreso son fases distintas.
 `lf jobs recovery JOB` / Recovery history leen eventos nativos paginados offline, nunca payloads.
-Apply rechazado/inspección explícita de consola se auditan antes de enqueue; CLI dry-run no muta.
+El apply rechazado se audita antes de enqueue; CLI dry-run no muta.
 Cargar evidencia reutilizada es referencia, no progreso: solo avance posterior con runtime positivo
 puede resolver el incidente original. Errores persistentes conservan petición/fase/historial.
 CheckpointCollection ofrece configure/should_save optativos e inventory paginado con verificación

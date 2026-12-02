@@ -11,7 +11,7 @@ import pytest
 
 from lambdaforge.hpo.AdaptiveResources import ActiveResourceCommitment, ResourceDemandModel
 from lambdaforge.runtime.GPUObservation import GPUObservationCache, collect_nvml, collect_smi
-from lambdaforge.work import runner
+from lambdaforge.work import resource_scheduler, runner
 
 
 @pytest.fixture
@@ -28,7 +28,7 @@ def observation(monkeypatch):
     value = {"quality": "measured", "observed_at": time.time(), "devices": [row]}
     monkeypatch.setattr(GPUObservationCache, "__init__", lambda self: None)
     monkeypatch.setattr(GPUObservationCache, "read", lambda self: value)
-    monkeypatch.setattr(runner, "_descendant_pids", lambda p: {p})
+    monkeypatch.setattr(resource_scheduler, "_descendant_pids", lambda p: {p})
     return identity, value, row
 
 
@@ -87,7 +87,7 @@ def test_actual_live_update_preserves_reserved_headroom_but_not_as_cpu_run_usage
         "definition": {"resources": {"gpu_memory_bytes": 0}},
         "hpo_dispatched_monotonic": 0.0,
     }
-    monkeypatch.setattr(runner, "_read_live_resource_snapshot", lambda _: identity)
+    monkeypatch.setattr(resource_scheduler, "_read_live_resource_snapshot", lambda _: identity)
     commitments = {run: ActiveResourceCommitment("candidate", 50 * 1024**3)}
     evidence = runner._update_active_resource_commitments(
         ((139 * 1024**3, 140 * 1024**3),),

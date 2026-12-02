@@ -636,7 +636,7 @@ def build_parser() -> argparse.ArgumentParser:
                 "--run",
                 dest="study_run",
                 help=(
-                    "Exact study Run key shown by the Research Console/overview "
+                    "Exact study Run key reported by the Work inspection commands "
                     "(candidate plus seed)."
                 ),
             )

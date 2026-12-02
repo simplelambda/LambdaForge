@@ -3,6 +3,54 @@
 [Registro detallado y matriz de requisitos](IMPLEMENTATION.md) ·
 [Guía de uso](../MANUAL.es.md#guide-integration).
 
+## Preparación alpha
+
+La versión de desarrollo usa rutas directas configuradas para artefactos, valida la publicación
+en el receptor y decide el backend con el runtime de destino.
+
+La verificación usó CPython 3.10.20, temporales escribibles, pip offline y fixtures CPU.
+Se leyeron los fuentes de LambdaTrain y LambdaModels como entradas de prueba. Se recogieron
+2.441 pruebas sin errores. Pasaron 58 de aceptación reciente, 91 de regresión dirigida y
+603 de interfaces conservadas, con seis omisiones opcionales. Algunas tandas se solapan.
+El envío y la descarga de sitio usaron SSH simulado y directorios desechables. Queda
+pendiente la aceptación física en SLURM. Ruff y mypy sobre los módulos de CI y las interfaces
+modificadas pasaron.
+
+Las suites completas de Work/HPO y del plano de control quedan pendientes de validar. Un
+fixture de Work adaptativo rechaza el argumento actual `default_dispatcher`. Mypy sobre
+todo el paquete detectó errores fuera del alcance verificado. Actualiza los fixtures
+conservados de Work/HPO y repite las suites amplias antes de publicar. Las comprobaciones
+de protocolo MCP/HTTP y autenticación por contraseña se omitieron por dependencias opcionales.
+
+La recuperación o
+migración Fleet, la continuación distribuida de checkpoints/fidelidad y el export distribuido
+siguen sin soporte. Se conserva la versión 0.19.0 hasta que el mantenedor autorice un release.
+
+<a id="comprobación-en-un-clúster"></a>
+
+### Comprobación autorizada en un clúster SSH/SLURM
+
+1. Usa un proyecto desechable, un perfil revisado y raíces remotas dedicadas. Registra el hash del
+   wheel, el perfil, el scheduler y el Python de destino. Ejecuta `lf clusters test CLUSTER` y
+   `lf clusters bootstrap CLUSTER --project . --dry-run --json`.
+2. Tras la autorización, prepara el perfil. Envía un Work CPU mínimo con
+   `lf run CONFIG --on CLUSTER --wait-for-submit --json`. Registra los IDs exactos de Work, Job y
+   scheduler. Comprueba el éxito, los logs, las métricas, los hashes de outputs y la procedencia.
+3. Transfiere contenido inmutable pequeño por la ruta normal de subida/descarga del controlador.
+   Comprueba el hash del destino, el reintento idéntico y el rechazo de contenido distinto.
+   Usa rutas absolutas bajo las raíces dedicadas.
+4. Cancela otro Job desechable y comprueba la salida del proceso o de la asignación SLURM.
+   Previsualiza `lf retry JOB --dry-run --json` y comprueba propietario y Run. Revisa
+   `lf clean --on CLUSTER` antes de una limpieza autorizada.
+
+La prueba física de envío/descarga entre sitios requiere dos extremos SSH autorizados y una
+verificación separada. No se realizaron pruebas en clústeres físicos durante esta preparación.
+
+## Registro histórico
+
+Las entradas siguientes registran versiones y pruebas anteriores. Algunos comandos o componentes
+se han retirado. Consulta el manual vigente para las instrucciones actuales.
+
 La reforma integral **no está terminada**. LambdaForge 0.19.0 empaqueta los fundamentos
 implementados y las correcciones operativas, no una promesa de capacidades inexistentes.
 El punto de partida y las pruebas históricas de 0.18.0 se conservan como tales; la nueva versión
@@ -1680,7 +1728,7 @@ grados; etapas públicas GIN/GINE/ECMP/PNA con una actualización común; contro
 radiales/cutoff y entrada pública de bases/soportes SchNet/PaiNN; control por etapas de aristas
 y tripletas mixtas DimeNet e inyección de bases nativas por relación. La atención global existente
 no se duplica; su guardia contempla promoción de dtype de scores bajo autocast. Matriz de
-capacidades, firmas y ejemplos en [el manual](../MANUAL.es.md#graph-operator-controls).
+capacidades, firmas y ejemplos en [el manual](../MANUAL.es.md#14-integración-de-aprendizaje-y-modelos).
 
 Constructores, ecuaciones por defecto y claves de estado conservados. Se distingue raíz, atributos,
 relación, distancia y dirección/ángulos; controles fraccionarios se componen por etapas. Permanecen

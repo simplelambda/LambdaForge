@@ -256,6 +256,8 @@ def test_native_work_facade_reuses_validation_between_seed_runs(published, tmp_p
 
     runner = importlib.import_module("lambdaforge.work.runner")
     monkeypatch.setattr(runner, "_code_identity", lambda _: dict(CODE))
+    run_executor = importlib.import_module("lambdaforge.work.run_executor")
+    monkeypatch.setattr(run_executor, "_code_identity", lambda _: dict(CODE))
     monkeypatch.setenv("LAMBDAFORGE_DATASET_REGISTRY", str(tmp_path / "registry.json"))
     monkeypatch.setenv("LAMBDAFORGE_CACHE_ROOT", str(tmp_path / "shared-cache"))
     monkeypatch.setenv("LAMBDAFORGE_CLUSTER", "local")

@@ -487,6 +487,18 @@ class NativeEnvironmentPlan:
             tuple(FrozenJsonMapping(value) for value in self.package_inventory),
         )
 
+    @property
+    def python_version(self) -> str | None:
+        """Return the exact Python package version chosen by the native solve."""
+        return next(
+            (
+                item["version"]
+                for item in self.package_inventory
+                if item["name"].lower() == "python"
+            ),
+            None,
+        )
+
     def to_dict(self) -> dict[str, Any]:
         """Return identity-safe native environment policy without machine paths."""
         return {

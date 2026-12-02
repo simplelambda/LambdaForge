@@ -20,7 +20,6 @@ _CACHE_NAMES = (
     "PickleDatasetSerializer",
 )
 _NAMES = (
-    "CategoricalFeatureEncoder",
     "ClassificationDatasetProfiler",
     "DataCatalog",
     "DataIdentityProvider",
@@ -44,9 +43,7 @@ _NAMES = (
     "DatasetService",
     "DatasetValidationCache",
     "ExplicitVersionIdentityProvider",
-    "FileDataset",
     "ManifestIdentityProvider",
-    "NumpyMemmapDataset",
     "StoredArtifact",
     "StrictContentHashIdentityProvider",
 )

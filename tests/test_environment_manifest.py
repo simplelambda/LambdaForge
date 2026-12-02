@@ -3,7 +3,7 @@
 import json
 
 from lambdaforge.EnvironmentManifest import EnvironmentManifest
-from lambdaforge.plugins import PluginDescriptor, PluginKind
+from lambdaforge.reproducibility.PluginDescriptor import PluginDescriptor
 
 
 class TestEnvironmentManifest:
@@ -31,16 +31,18 @@ class TestEnvironmentManifest:
 
     def test_manifest_serializes_deduplicated_plugins_in_canonical_order(self, tmp_path) -> None:
         model = PluginDescriptor(
-            kind=PluginKind.MODEL,
+            kind="model",
             name="z_model",
             value="acme.models:Z",
             distribution="acme-models",
             version="1.0",
+            entry_point_group="lambdaforge.models",
         )
         metric = PluginDescriptor(
-            kind=PluginKind.METRIC,
+            kind="metric",
             name="a_metric",
             value="acme.metrics:A",
+            entry_point_group="lambdaforge.metrics",
         )
 
         manifest = EnvironmentManifest.capture(

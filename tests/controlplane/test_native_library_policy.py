@@ -349,9 +349,23 @@ def test_detached_supervisor_and_child_load_selected_cpp(
         state_path = tmp_path / "jobs" / job_id / "state.json"
         state = json.loads(state_path.read_text())
         pid = state["supervisor_identity"]["pid"]
-        assert (
-            str(Path(policy.dependency_prefix) / "lib/libstdc++.so.6")
-            in Path(f"/proc/{pid}/maps").read_text()
+        # The lightweight supervisor may not import a C++ extension. Its loader must
+        # still prefer the selected prefix, and any loaded C++ runtime must come from it.
+        environment = dict(
+            entry.split("=", 1)
+            for entry in Path(f"/proc/{pid}/environ").read_text().split("\0")
+            if "=" in entry
+        )
+        expected_lib = Path(policy.dependency_prefix) / "lib"
+        assert environment["LD_LIBRARY_PATH"].split(":")[0] == str(expected_lib)
+        assert json.loads(environment["LAMBDAFORGE_NATIVE_LIBRARY_POLICY"])[
+            "dependency_prefix"
+        ] == policy.dependency_prefix
+        maps = Path(f"/proc/{pid}/maps").read_text()
+        assert all(
+            str(expected_lib / "libstdc++.so.6") in line
+            for line in maps.splitlines()
+            if "libstdc++" in line
         )
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:

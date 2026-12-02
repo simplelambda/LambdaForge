@@ -15,11 +15,9 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-import torch
-
 from lambdaforge.controlplane.NativeLibraryPolicy import POLICY_VARIABLE, native_library_report
 from lambdaforge.LambdaForgeVersion import LambdaForgeVersion
-from lambdaforge.plugins.PluginDescriptor import PluginDescriptor
+from lambdaforge.reproducibility.PluginDescriptor import PluginDescriptor
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +37,8 @@ class EnvironmentManifest:
     native_libraries: dict[str, Any] = field(default_factory=dict)
 
     TRACKED_PACKAGES = (
+        "lambdatrain",
+        "lambdamodels",
         "lightning",
         "pytorch-lightning",
         "mlflow",
@@ -135,6 +135,18 @@ class EnvironmentManifest:
 
     @staticmethod
     def _torch_info() -> dict[str, Any]:
+        torch = sys.modules.get("torch")
+        if torch is None:
+            installed_version = EnvironmentManifest._package_version("torch")
+            return {
+                "installed": installed_version is not None,
+                "version": installed_version,
+                "cuda_available": False,
+                "cuda_version": None,
+                "cudnn_version": None,
+                "device_count": 0,
+                "devices": [],
+            }
         cuda_available = torch.cuda.is_available()
         devices: list[dict[str, Any]] = []
         if cuda_available:
@@ -149,6 +161,7 @@ class EnvironmentManifest:
                     }
                 )
         return {
+            "installed": True,
             "version": torch.__version__,
             "cuda_available": cuda_available,
             "cuda_version": torch.version.cuda,

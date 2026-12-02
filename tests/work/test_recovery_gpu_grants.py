@@ -18,6 +18,8 @@ from lambdaforge.work import WorkConfig, WorkRunner
 def test_resume_three_gpu_study_uses_only_current_single_grant(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, design: str
 ) -> None:
+    resource_scheduler = importlib.import_module("lambdaforge.work.resource_scheduler")
+    run_executor = importlib.import_module("lambdaforge.work.run_executor")
     runner = importlib.import_module("lambdaforge.work.runner")
     monkeypatch.setenv("LAMBDAFORGE_GPU_ACCESS_MODE", "command")
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "GPU-a,GPU-b,GPU-c")
@@ -29,37 +31,43 @@ def test_resume_three_gpu_study_uses_only_current_single_grant(
         "LAMBDAFORGE_JOB_RESULT_PATH",
     ):
         monkeypatch.delenv(name, raising=False)
-    # The scalar consumer fixtures use no RNG/CUDA. Replace only hardware/process boundaries;
-    # actual design, recovery, dispatch, placement and immutable Run/Attempt records stay native.
-    monkeypatch.setattr(runner, "_seed", lambda seed: None)
-    monkeypatch.setattr(runner, "_release_unused_cuda_cache", lambda: None)
-    monkeypatch.setattr(runner, "_GPU_ADMISSION_POLL_SECONDS", 0.0)
-    monkeypatch.setattr(runner, "_GPU_LAUNCH_STAGGER_SECONDS", 0.0)
-    monkeypatch.setattr(runner, "_GPU_RESOURCE_SAMPLE_SECONDS", 0.0)
+    # The scalar consumer fixtures use no RNG/CUDA. Replace only hardware/process boundaries
+    # on their authoritative modules; actual design, recovery, dispatch, placement and immutable
+    # Run/Attempt records stay native.
+    monkeypatch.setattr(run_executor, "_seed", lambda seed: None)
+    monkeypatch.setattr(run_executor, "_release_unused_cuda_cache", lambda: None)
+    monkeypatch.setattr(resource_scheduler, "_GPU_ADMISSION_POLL_SECONDS", 0.0)
+    monkeypatch.setattr(resource_scheduler, "_GPU_LAUNCH_STAGGER_SECONDS", 0.0)
+    monkeypatch.setattr(resource_scheduler, "_GPU_RESOURCE_SAMPLE_SECONDS", 0.0)
     monkeypatch.setattr(
-        runner, "_gpu_compute_activity", lambda tokens: {token: False for token in tokens}
+        resource_scheduler,
+        "_gpu_compute_activity",
+        lambda tokens: {token: False for token in tokens},
     )
-    monkeypatch.setattr(runner, "_gpu_process_memory", lambda *args: ({}, "unavailable"))
+    monkeypatch.setattr(
+        resource_scheduler, "_gpu_process_memory", lambda *args: ({}, "unavailable")
+    )
     queries: list[tuple[bool, int]] = []
     launches: list[tuple[bool, str, int, int, int | None]] = []
     dispatches: list[tuple[bool, tuple[str, ...], int]] = []
     recovered = False
-    native_gpu_dispatch = runner._execute_gpu_admitted_runs
+    native_gpu_dispatch = resource_scheduler._execute_gpu_admitted_runs
 
     def dispatch(*args: Any, **kwargs: Any) -> None:
         dispatches.append((recovered, tuple(kwargs["visible_gpus"]), kwargs["parallelism"]))
         native_gpu_dispatch(*args, **kwargs)
 
     monkeypatch.setattr(runner, "_execute_gpu_admitted_runs", dispatch)
+    monkeypatch.setattr(resource_scheduler, "_execute_gpu_admitted_runs", dispatch)
 
     def inventory(count: int) -> tuple[tuple[int, int], ...]:
         assert count == (1 if recovered else 3)
         queries.append((recovered, count))
         return ((80 * 1024**3, 80 * 1024**3),) * count
 
-    monkeypatch.setattr(runner, "_gpu_memory_inventory", inventory)
+    monkeypatch.setattr(resource_scheduler, "_gpu_memory_inventory", inventory)
     monkeypatch.setattr(
-        runner, "_gpu_hardware_labels", lambda count, memory: ("synthetic",) * count
+        resource_scheduler, "_gpu_hardware_labels", lambda count, memory: ("synthetic",) * count
     )
 
     class FinishedPool:
@@ -73,10 +81,10 @@ def test_resume_three_gpu_study_uses_only_current_single_grant(
         assert value["gpu_index"] == slot and value["gpu_slot"] == token
         launches.append((recovered, token, slot, resources.gpu_count, value.get("seed")))
         future: Future[Any] = Future()
-        future.set_result(runner._execute_run(value))
+        future.set_result(run_executor._execute_run(value))
         return future, FinishedPool()
 
-    monkeypatch.setattr(runner, "_launch_gpu_run", launch)
+    monkeypatch.setattr(resource_scheduler, "_launch_gpu_run", launch)
     raw: dict[str, Any] = {
         "name": "recover-current-grant",
         "run": "tests.work_cases.FixedRecoveryWork",

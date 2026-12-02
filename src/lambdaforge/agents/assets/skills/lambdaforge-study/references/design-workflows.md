@@ -70,8 +70,8 @@ lf studies extend execution-EXACT --config experiments/expanded.yaml --dry-run -
 
 Inspect the real plan's `apply_supported`, target, evidence/code/runtime proof and budget.
 Supported fixed designs run only new cells with `--apply --plan-hash HASH`; preview never launches.
-The Console's Extend Study dialog preselects the edited original YAML and opens the cumulative
-series after confirmation. Local CPU and same-placement retained native managed CPU/GPU contracts
+Edit the original YAML and review the cumulative series by exact Series ID.
+Local CPU and same-placement retained native managed CPU/GPU contracts
 are supported; absent/mixed provenance is not a compatibility waiver. Subsequent revisions use
 the Series ID and full accumulated design, not a delta replayed as another origin. Inspect with
 `studies show/history/refresh/analyze/report`; `studies export` preserves a read-only collection.

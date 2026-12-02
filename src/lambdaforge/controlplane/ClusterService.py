@@ -15,6 +15,7 @@ from lambdaforge.controlplane.ControlPlaneFactory import ControlPlaneFactory
 from lambdaforge.controlplane.CudaCompatibilityResolver import (
     CudaCompatibilityResolver,
     NoCompatibleTorchWheelError,
+    target_requires_pytorch,
 )
 from lambdaforge.controlplane.EnvironmentIdentity import EnvironmentIdentity
 from lambdaforge.controlplane.ExecutionBundle import ExecutionBundle
@@ -124,17 +125,8 @@ class ClusterService:
                 requirements=requirements,
                 dry_run=True,
             )
-            pytorch: dict[str, object]
-            if planned_runtime.ready:
-                pytorch = self.cuda_resolver.resolve(
-                    profile, transport, python_executable=planned_runtime.executable
-                ).to_dict()
-            else:
-                pytorch = {
-                    "status": "pending-runtime",
-                    "reason": "Exact wheel resolution follows managed Python provisioning.",
-                }
             native_summary = None
+            cached_native = None
             if native_specification is not None:
                 report("Inspecting the cached native-package solve, if available.")
                 native_summary = native_specification.planning_summary(
@@ -152,6 +144,33 @@ class ClusterService:
                             **cached_native.to_dict(),
                             "status": "exact solve cached; environment reuse is content-based",
                         }
+            pytorch: dict[str, object] | None = None
+            if not planned_runtime.ready:
+                pytorch = {
+                    "status": "pending-runtime",
+                    "reason": "Backend markers and exact wheels require the provisioned runtime.",
+                }
+            elif native_specification is not None and cached_native is None:
+                pytorch = {
+                    "status": "pending-native-plan",
+                    "reason": "Backend markers require the exact native Python package version.",
+                }
+            else:
+                target_version = cached_native.python_version if cached_native is not None else None
+                if target_requires_pytorch(
+                    project_root, profile, transport,
+                    runtime=planned_runtime, target_python_version=target_version,
+                ):
+                    pytorch = self.cuda_resolver.resolve(
+                        profile,
+                        transport,
+                        python_executable=planned_runtime.executable,
+                        **(
+                            {"target_python_version": target_version}
+                            if target_version not in {None, planned_runtime.version}
+                            else {}
+                        ),
+                    ).to_dict()
             planned = ClusterBootstrapResult(
                 cluster=cluster,
                 environment_id=f"planned-for-{planned_runtime.runtime_id}",
@@ -167,9 +186,10 @@ class ClusterService:
             return planned
         runtime: PythonRuntime | None = None
         torch_plan = None
+        native_plan: NativeEnvironmentPlan | None = None
         effective_profile = profile
         if profile.environment == "managed":
-            report("Resolving a compatible remote Python and PyTorch/CUDA runtime.")
+            report("Resolving the target Python runtime before evaluating backend requirements.")
             rejected: list[str] = []
             while True:
                 try:
@@ -187,9 +207,27 @@ class ClusterService:
                             f"rejected by PyTorch: {tuple(rejected)}."
                         ) from error
                     raise
+                if native_specification is not None:
+                    report("Resolving the exact native Conda package inventory.")
+                    native_plan = self.native_planner.plan(
+                        native_specification, profile, transport, runtime
+                    )
+                target_version = native_plan.python_version if native_plan is not None else None
+                if not target_requires_pytorch(
+                    project_root, profile, transport,
+                    runtime=runtime, target_python_version=target_version,
+                ):
+                    break
                 try:
                     torch_plan = self.cuda_resolver.resolve(
-                        profile, transport, python_executable=runtime.executable
+                        profile,
+                        transport,
+                        python_executable=runtime.executable,
+                        **(
+                            {"target_python_version": target_version}
+                            if target_version not in {None, runtime.version}
+                            else {}
+                        ),
                     )
                     break
                 except NoCompatibleTorchWheelError:
@@ -201,6 +239,9 @@ class ClusterService:
                 python=runtime.executable,
                 python_runtime=PythonRuntimePolicy("existing", runtime.executable),
             )
+        needs_existing_pytorch = profile.environment == "existing" and target_requires_pytorch(
+            project_root, profile, transport
+        )
         report("Preparing the LambdaForge workspace on the target.")
         created = transport.run(
             (
@@ -217,9 +258,10 @@ class ClusterService:
             raise RuntimeError(f"Could not create cluster workspace: {created.stderr.strip()}")
         if profile.environment == "existing":
             report("Verifying the configured existing Python environment.")
-            probe = transport.run(
-                (*profile.command_prefix, profile.python, "-c", "import lambdaforge, torch")
+            probe_expr = (
+                "import lambdaforge, torch" if needs_existing_pytorch else "import lambdaforge"
             )
+            probe = transport.run((*profile.command_prefix, profile.python, "-c", probe_expr))
             if probe.returncode:
                 raise RuntimeError(
                     "The existing environment is not ready. Install the pinned LambdaForge "
@@ -231,20 +273,10 @@ class ClusterService:
                 cluster, "existing", profile.python, True, tool_runtimes=tools
             )
 
-        assert torch_plan is not None
         assert runtime is not None
-        native_plan: NativeEnvironmentPlan | None = None
-        if native_specification is not None:
-            report("Resolving the exact native Conda package inventory.")
-            native_plan = self.native_planner.plan(
-                native_specification,
-                profile,
-                transport,
-                runtime,
-            )
         dependency_policy = {
             "python_runtime": runtime.to_dict(),
-            "pytorch": torch_plan.to_dict(),
+            **({"pytorch": torch_plan.to_dict()} if torch_plan is not None else {}),
             **({"native_environment": native_plan.to_dict()} if native_plan is not None else {}),
         }
         report("Building reproducible framework and consumer wheels.")
@@ -354,7 +386,7 @@ class ClusterService:
             environment_id=prepared.environment_id,
             python=prepared.python,
             reused=prepared.reused,
-            pytorch=torch_plan.to_dict(),
+            pytorch=torch_plan.to_dict() if torch_plan is not None else None,
             runtime=runtime.to_dict(),
             native_environment=native_plan.to_dict() if native_plan is not None else None,
             native_library_policy=prepared.library_policy.to_dict()

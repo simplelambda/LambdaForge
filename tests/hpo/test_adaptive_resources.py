@@ -264,7 +264,9 @@ def test_shared_launch_rechecks_physical_memory_before_worker_creation(
     def forbidden(*args: Any, **kwargs: Any) -> Any:
         raise AssertionError("A stale fit must not create a worker.")
 
-    monkeypatch.setattr(runner, "ProcessPoolExecutor", forbidden)
+    from lambdaforge.work import resource_scheduler
+
+    monkeypatch.setattr(resource_scheduler, "ProcessPoolExecutor", forbidden)
     candidate = CandidateResourceAction(
         "c1", {"trial_index": 1}, 1.0, prediction("c1", 20 * GIB, lower_bound=20 * GIB)
     )
@@ -390,7 +392,9 @@ def test_waiting_study_first_launch_reuses_same_candidate_after_orphan_reconcili
             dispatched.append(specification)
             return "first-future"
 
-    monkeypatch.setattr(runner, "ProcessPoolExecutor", Pool)
+    from lambdaforge.work import resource_scheduler
+
+    monkeypatch.setattr(resource_scheduler, "ProcessPoolExecutor", Pool)
     queued = {"trial_index": 4, "execution_id": "execution-same"}
     candidate = CandidateResourceAction(
         "cold", queued, 1.0, prediction("cold", 20 * GIB, lower_bound=0)
@@ -461,7 +465,9 @@ def test_native_shared_launch_accepts_path_metadata_without_losing_returned_futu
         def submit(self, *args):
             return future
 
-    monkeypatch.setattr(runner, "ProcessPoolExecutor", Pool)
+    from lambdaforge.work import resource_scheduler
+
+    monkeypatch.setattr(resource_scheduler, "ProcessPoolExecutor", Pool)
     value = {"hpo_worker_identity_path": tmp_path / "worker.json"}
     started = runner._launch_gpu_run(
         value,

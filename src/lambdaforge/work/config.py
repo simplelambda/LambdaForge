@@ -8,6 +8,7 @@ import inspect
 import itertools
 import json
 import math
+import os
 import types
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -22,7 +23,7 @@ from lambdaforge.hpo.ActivationCondition import ActivationCondition
 from lambdaforge.hpo.AdaptiveSearch import SEARCH_POLICY_FIELDS, AdaptiveSearchPolicy
 from lambdaforge.hpo.ObjectiveUtility import ObjectiveUtility
 from lambdaforge.hpo.ParameterSpace import ParameterSpace
-from lambdaforge.metrics.MetricRegistry import MetricRegistry
+from lambdaforge.analysis.MetricRegistry import MetricRegistry
 from lambdaforge.ProjectContext import ProjectContext
 from lambdaforge.reproducibility.SeedProvider import SeedIdentity, SeedProvider
 from lambdaforge.work.dataset_inputs import DatasetLookup, dataset_reference, registered_dataset_id
@@ -484,6 +485,46 @@ class WorkConfig:
                             errors.append(
                                 f"Parameter {parameter!r} file input is missing or "
                                 f"symbolic: {resolved}"
+                            )
+                    if "artifact" in marker and check_inputs:
+                        try:
+                            artifact_id = str(marker["artifact"]).strip()
+                            if not artifact_id:
+                                raise ValueError("Artifact reference must be non-empty.")
+                            bindings_env = os.environ.get("LAMBDAFORGE_ARTIFACT_BINDINGS_PATH")
+                            if bindings_env:
+                                bindings_file = Path(bindings_env)
+                                if not bindings_file.is_file() or bindings_file.is_symlink():
+                                    raise FileNotFoundError(
+                                        f"Prepared artifact bindings file missing: {bindings_file}"
+                                    )
+                                prepared_map = json.loads(bindings_file.read_text(encoding="utf-8"))
+                                if not isinstance(prepared_map, Mapping) or artifact_id not in prepared_map:
+                                    raise KeyError(
+                                        f"Prepared artifact binding missing for {artifact_id!r}."
+                                    )
+                            else:
+                                from lambdaforge.artifacts.service import ArtifactService
+
+                                source_dir = self.source.parent if self.source else Path.cwd()
+                                project_root = next(
+                                    (
+                                        c
+                                        for c in (source_dir, *source_dir.parents)
+                                        if (c / "pyproject.toml").is_file()
+                                    ),
+                                    source_dir,
+                                )
+                                if (
+                                    ArtifactService(project_root / ".lambdaforge" / "artifacts").get(
+                                        artifact_id
+                                    )
+                                    is None
+                                ):
+                                    raise KeyError(f"Unknown artifact {artifact_id!r}.")
+                        except Exception as error:
+                            errors.append(
+                                f"Parameter {parameter!r} artifact cannot be resolved: {error}"
                             )
                     if "dataset" in marker and check_inputs:
                         try:
@@ -1654,7 +1695,7 @@ def _is_marker(value: Any) -> bool:
     return (
         isinstance(value, Mapping)
         and len(value) == 1
-        and next(iter(value), None) in {"file", "dataset", "from", "product", "result"}
+        and next(iter(value), None) in {"artifact", "file", "dataset", "from", "product", "result"}
     )
 
 

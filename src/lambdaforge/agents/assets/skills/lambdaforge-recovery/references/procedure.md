@@ -27,7 +27,7 @@ OOM is failed resource evidence, not an objective or permission for endless retr
 accounts for physical costs. Compatible checkpoints reduce lost training only when the Work
 supports restoration. Otherwise restart the failed Run while preserving history and siblings.
 
-Human apply uses installed `lf retry --help` options or Console **Resume Study**. Inspect any
+Human apply uses the options reported by `lf retry --help`. Inspect any
 required code acknowledgement and validation feedback. Cancellation approval is not recovery.
 
 Acceptance: original Execution/identities retained, successful evidence not duplicated, new

@@ -16,10 +16,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_all_packaged_work_examples_validate_and_import() -> None:
     for path in (ROOT / "examples").glob("*.yaml"):
-        if path.name == "lambdaforge.clusters.yaml":
+        if path.name in {"lambdaforge.clusters.yaml", "result-consumer.yaml"}:
             continue
         report = WorkConfig.validate_file(path)
         assert report.valid, (path, report.errors)
+    # result-consumer.yaml references an execution produced by result-producer.yaml;
+    # verify its YAML structure against the work schema without mutating repository state.
+    consumer = yaml.safe_load((ROOT / "examples/result-consumer.yaml").read_text(encoding="utf-8"))
+    schema = json.loads(
+        (ROOT / "src/lambdaforge/schemas/work.schema.json").read_text(encoding="utf-8")
+    )
+    Draft202012Validator(schema).validate(consumer)
 
 
 def test_readme_yaml_uses_the_current_schema() -> None:

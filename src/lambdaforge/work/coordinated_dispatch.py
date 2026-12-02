@@ -143,10 +143,18 @@ class CoordinatedDispatcher:
                     raise ValueError(
                         "Dispatcher cannot change its exact native Execution identity."
                     )
-                if value.get("study_recovery") or value.get("restart") or value.get("hpo_fidelity"):
+                if (
+                    value.get("study_recovery")
+                    or value.get("restart")
+                    or value.get("hpo_fidelity")
+                    or value.get("operational_recovery")
+                    or value.get("recovery_file_bindings")
+                ):
                     raise ValueError(
                         "Checkpoint/adoption binding is not enabled for prepared CPU dispatch."
                     )
+                value.pop("operational_recovery", None)
+                value.pop("recovery_file_bindings", None)
                 run = global_run(value)
                 path = (
                     self.coordinator.root

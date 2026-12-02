@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-import torch
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,9 +34,14 @@ class ReproducibilityProfile:
         return profiles[name]
 
     def apply(self) -> None:
-        """Seed supported RNGs and configure deterministic torch behavior."""
+        """Seed supported RNGs and optionally configure deterministic torch behavior."""
         random.seed(self.seed)
         np.random.seed(self.seed % (2**32))
+        import sys
+
+        torch = sys.modules.get("torch")
+        if torch is None:
+            return
         torch.manual_seed(self.seed)
         if torch.cuda.is_available():
             torch.cuda.manual_seed_all(self.seed)

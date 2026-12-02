@@ -170,7 +170,9 @@ def test_new_gpu_run_checks_aggregate_study_ram_before_creating_worker(monkeypat
     def forbidden(*args, **kwargs):
         raise AssertionError("RAM-blocked dispatch must not create a GPU worker")
 
-    monkeypatch.setattr(runner, "ProcessPoolExecutor", forbidden)
+    from lambdaforge.work import resource_scheduler
+
+    monkeypatch.setattr(resource_scheduler, "ProcessPoolExecutor", forbidden)
     value = {"definition": {"resources": {"ram_bytes": 33}}}
     assert (
         runner._launch_gpu_run(
@@ -207,7 +209,9 @@ def test_native_first_run_reconciles_helper_ram_instead_of_stalling(monkeypatch,
         def submit(self, *args):
             return future
 
-    monkeypatch.setattr(runner, "ProcessPoolExecutor", Pool)
+    from lambdaforge.work import resource_scheduler
+
+    monkeypatch.setattr(resource_scheduler, "ProcessPoolExecutor", Pool)
     resources = ResourceRequest(cpu_cores=4, gpu_count=1, ram_bytes=100)
     lease = HostResourceLease.allocate(
         resources,

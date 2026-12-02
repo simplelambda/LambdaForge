@@ -1,5 +1,0 @@
-name: reusable-training-evaluation
-run: examples.reusable_training.ReusableTraining
-with:
-  start_from: best
-resources: {cpu: 1}

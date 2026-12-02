@@ -60,40 +60,30 @@ import importlib.util, json, pathlib, sys
 import lambdaforge
 installed = pathlib.Path(sys.argv[1])
 assert pathlib.Path(lambdaforge.__file__).is_relative_to(installed)
-from lambdaforge.catalog import OperationCatalog
-assert "torch" not in sys.modules and "sklearn" not in sys.modules
-catalog = OperationCatalog().discover()
-assert "torch" not in sys.modules and "numpy" not in sys.modules
+assert "torch" not in sys.modules and "sklearn" not in sys.modules and "textual" not in sys.modules
 from importlib.resources import files
-assert files("lambdaforge.schemas").joinpath("sample-schema-v1.json").is_file()
 assert files("lambdaforge.schemas").joinpath("cluster-profile-v1.json").is_file()
-assert files("lambdaforge.schemas").joinpath("table-schema-v1.json").is_file()
-examples = installed / "share/lambdaforge/examples"
-source = pathlib.Path("visual_research.py")
-source.write_text((examples / source.name).read_text())
-sys.path.insert(0, str(pathlib.Path.cwd()))
-import visual_research
-visual_research.create_raw(pathlib.Path("raw"))
-from lambdaforge.etl import PreviewBudget, ReadRecords, ReadSQL
-import sqlite3
-db = pathlib.Path("fixture.sqlite")
-with sqlite3.connect(db) as conn:
-    conn.execute("CREATE TABLE samples(id TEXT PRIMARY KEY, x INTEGER)")
-    conn.execute("INSERT INTO samples VALUES (?, ?)", ("one", 1))
-assert ReadSQL("sqlite", file=str(db), table="samples")()[0]["id"] == "one"
-pathlib.Path("large.csv").write_text("id,value\\none,1\\n".replace("\\n", chr(10)))
-assert ReadRecords("csv").preview("large.csv")["rows"][0]["id"] == "one"
-assert OperationCatalog().describe("WriteSQL")["preview"]["supported"] is False
+assert files("lambdaforge.schemas").joinpath("work.schema.json").is_file()
 project = chr(10).join(["[project]", 'name="installed-demo"', 'version="1"', ""])
 pathlib.Path("pyproject.toml").write_text(project)
+pathlib.Path("sim.py").write_text(
+    "from lambdaforge import Work\n"
+    "class DemoWork(Work):\n"
+    "    def run(self, x: float = 2.0) -> dict:\n"
+    "        self.metrics.log('score', x * 3.0, step=1)\n"
+    "        return {'score': x * 3.0}\n"
+)
+pathlib.Path("demo.yaml").write_text("name: wheel-demo\nrun: sim.DemoWork\nwith:\n  x: 4.0\n")
+sys.path.insert(0, str(pathlib.Path.cwd()))
+from lambdaforge.api import LambdaForgeAPI
 from lambdaforge.work import WorkConfig, WorkRunner
-for name in ("visual_prepare.yaml", "visual_train.yaml", "visual_search.yaml"):
-    path = pathlib.Path(name)
-    path.write_text((examples / name).read_text())
-    result = WorkRunner().run(WorkConfig.from_yaml(path))
-    assert result.status == "succeeded", [(r.failure) for r in result.runs]
-print(json.dumps({"installed": str(lambdaforge.__file__),
-                  "operations": len(catalog["operations"])}))
+api = LambdaForgeAPI(project_root=pathlib.Path.cwd())
+assert api.capabilities()["features"]["tui"] is False
+assert api.capabilities()["features"]["http_auth"] is True
+result = WorkRunner().run(WorkConfig.from_yaml(pathlib.Path("demo.yaml")))
+assert result.status == "succeeded", [(r.failure) for r in result.runs]
+assert "torch" not in sys.modules and "textual" not in sys.modules
+print(json.dumps({"installed": str(lambdaforge.__file__), "status": result.status}))
 """
     result = subprocess.run(
         [sys.executable, "-c", code, str(installed)],
@@ -105,7 +95,7 @@ print(json.dumps({"installed": str(lambdaforge.__file__),
     )
     assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-4000:]
     cli = subprocess.run(
-        [sys.executable, "-m", "lambdaforge", "catalog", "--kind", "etl", "--json"],
+        [sys.executable, "-m", "lambdaforge", "--json"],
         cwd=consumer,
         env=env,
         capture_output=True,
@@ -113,4 +103,5 @@ print(json.dumps({"installed": str(lambdaforge.__file__),
         timeout=30,
     )
     assert cli.returncode == 0, cli.stderr
-    assert "ReadRecords" in {r["label"] for r in json.loads(cli.stdout)["operations"]}
+    cli_payload = json.loads(cli.stdout)
+    assert cli_payload["capabilities"]["features"]["tui"] is False

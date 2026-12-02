@@ -47,10 +47,10 @@ class ResultStore:
             return ()
         values = []
         for path in sorted(self.root.glob("*/execution-*/result.json")):
+            if path.is_symlink() or not path.is_file():
+                continue
             if path.resolve() != path:
                 raise ValueError("Work result ownership cannot contain symbolic paths.")
-            if not path.is_file():
-                continue
             index = path.parent / "result-index.json"
             if index.exists():
                 value = read_mapping(index)

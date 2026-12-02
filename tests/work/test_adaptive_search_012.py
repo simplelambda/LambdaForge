@@ -76,8 +76,8 @@ def _stable_scientific_snapshot(
 
 def _capture_convergence_states(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     """Record immutable convergence values without changing controller behavior."""
-    runner_module = importlib.import_module("lambdaforge.work.runner")
-    original = runner_module.StudyConvergenceState
+    adaptive_module = importlib.import_module("lambdaforge.work.adaptive_study")
+    original = adaptive_module.StudyConvergenceState
     captured: list[Any] = []
 
     def recording_state(*args: Any, **kwargs: Any) -> Any:
@@ -85,9 +85,9 @@ def _capture_convergence_states(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
         captured.append(value)
         return value
 
-    monkeypatch.setattr(runner_module, "StudyConvergenceState", recording_state)
+    monkeypatch.setattr(adaptive_module, "StudyConvergenceState", recording_state)
     monkeypatch.setattr(
-        runner_module.ScientificQuestionAnalyzer,
+        adaptive_module.ScientificQuestionAnalyzer,
         "analyze",
         classmethod(_stable_scientific_snapshot),
     )

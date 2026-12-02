@@ -6,8 +6,6 @@ This is the single public framework manual; detailed guides are chapters here. I
 
 ## Contents
 
-- [Scientific authoring: contracts, samples and ETL](#guide-scientific-authoring)
-  - [Incremental tables, SQL and preview effects](#guide-tabular-connectors)
 - [1. Mental model](#1-mental-model)
 - [2. Installation and project layout](#2-installation-and-project-layout)
 - [3. Work API](#3-work-api)
@@ -23,8 +21,6 @@ This is the single public framework manual; detailed guides are chapters here. I
   - [6.1 Reuse, reconstruction and publication recovery](#61-reuse-reconstruction-and-publication-recovery)
   - [6.2 Native compressed replication](#62-native-compressed-replication)
   - [6.3 Explicit conflict management](#63-explicit-conflict-management)
-  - [Group-aware cross-validation, multilabel targets and JTT](#guide-cross-validation)
-  - [Resumable training, iterative JTT and portable evaluation](#guide-reusable-training)
 - [7. Sequence, parallelism, seeds and search](#7-sequence-parallelism-seeds-and-search)
   - [7.1 Intent-first defaults and resolved authority](#71-intent-first-defaults-and-resolved-authority)
   - [Scientific questions, confidence and practical regions](#scientific-questions-confidence-and-practical-regions)
@@ -42,22 +38,16 @@ This is the single public framework manual; detailed guides are chapters here. I
 - [11. Cleanup and safety](#11-cleanup-and-safety)
 - [12. CLI reference](#12-cli-reference)
 - [13. Clustering](#13-clustering)
-  - [Precomputed dissimilarities](#precomputed-dissimilarities)
-- [14. Reusable neural components](#14-reusable-neural-components)
+- [14. Learning and model integration](#14-learning-and-model-integration)
 - [15. Architecture and extension boundaries](#15-architecture-and-extension-boundaries)
 - [16. Study Analysis](#16-study-analysis)
   - [16.1 Evidence semantics](#161-evidence-semantics)
   - [16.2 Effects, coverage and reliability](#162-effects-coverage-and-reliability)
   - [16.3 Admission evidence](#163-admission-evidence)
   - [16.4 Research workspace and declarations](#164-research-workspace-and-declarations)
-- [17. Research Console](#17-research-console)
+- [17. CLI and client integration](#17-cli-and-client-integration)
 - [18. Project isolation](#18-project-isolation)
 - [19. Operational reliability](#19-operational-reliability)
-- [20. Fused Gromov–Wasserstein distance (FGW)](#20-fused-gromovwasserstein-distance-fgw)
-  - [Inputs and quick start](#inputs-and-quick-start)
-  - [Arbitrary features, precomputed costs and geometry](#arbitrary-features-precomputed-costs-and-geometry)
-  - [Objective, coupling and interpretation](#objective-coupling-and-interpretation)
-  - [Resource bounds and multiple objects](#resource-bounds-and-multiple-objects)
 - [21. Work results, historical evidence and independent products](#guide-work-results)
   - [Inspect and report](#guide-work-results-inspect-and-report)
   - [Choose an exact historical dependency](#guide-work-results-choose-an-exact-historical-dependency)
@@ -86,7 +76,7 @@ This is the single public framework manual; detailed guides are chapters here. I
   - [Conditional and selective additions](#guide-study-extensions-conditional-and-selective-additions)
   - [Identities, compatibility and evidence](#guide-study-extensions-identities-compatibility-and-evidence)
   - [Supported execution contracts](#guide-study-extensions-supported-execution-contracts)
-  - [Cumulative analysis and Console](#guide-study-extensions-cumulative-analysis-and-console)
+  - [Cumulative analysis](#guide-study-extensions-cumulative-analysis)
   - [Budgets, failures and durability](#guide-study-extensions-budgets-failures-and-durability)
   - [Verification boundary](#guide-study-extensions-verification-boundary)
 - [25. Published datasets and scientific reconstruction](#guide-dataset-reconstruction)
@@ -127,7 +117,6 @@ This is the single public framework manual; detailed guides are chapters here. I
   - [Inspect without starting computation](#guide-operational-reliability-inspect-without-starting-computation)
   - [Independent project monitor](#guide-operational-reliability-independent-project-monitor)
   - [Optional email, durable incidents and no polling spam](#guide-operational-reliability-optional-email-durable-incidents-and-no-polling-spam)
-  - [Research Console](#guide-operational-reliability-research-console)
   - [Recovery and relocated YAML](#guide-operational-reliability-recovery-and-relocated-yaml)
   - [Managed checkpoint policy and evidence](#guide-operational-reliability-managed-checkpoint-policy-and-evidence)
   - [Emergency procedure](#guide-operational-reliability-emergency-procedure)
@@ -145,7 +134,7 @@ This is the single public framework manual; detailed guides are chapters here. I
   - [Inspect, diagnose and observe](#guide-developer-experience-inspect-diagnose-and-observe)
   - [Small result tables without a full experiment export](#guide-developer-experience-small-result-tables-without-a-full-experiment-export)
   - [Agent setup without pretending a connection exists](#guide-developer-experience-agent-setup-without-pretending-a-connection-exists)
-  - [Console and Skills](#guide-developer-experience-console-and-skills)
+  - [Packaged Skills](#guide-developer-experience-skills)
   - [Remaining scope](#guide-developer-experience-remaining-scope)
 - [33. Project-pinned agent integration](#guide-integration)
   - [Quick start](#guide-integration-quick-start)
@@ -155,8 +144,6 @@ This is the single public framework manual; detailed guides are chapters here. I
   - [Portable knowledge](#guide-integration-portable-knowledge)
   - [Python, GUI and sync](#guide-integration-python-gui-and-sync)
 - [34. Graph topology and independent-control calibration](#guide-graph-science)
-  - [Bounded and resumable FGW matrices](#fgw-blocks)
-  - [Real FGW barycenters and relational structures](#fgw-barycenters)
 
 [Work results guide](#guide-work-results) covers ordinary Work evidence,
 reports, exact historical dependencies and explicit compressed materialization. These reuse the runner,
@@ -212,10 +199,7 @@ project/
 ```
 
 `lf --help`, `lf help`, `lf COMMAND --help` and `lf help COMMAND SUBCOMMAND` are equivalent
-successful help routes. Bare `lf` opens the Research Console on a TTY; redirected execution and
-`lf --json` print help instead. Its Clusters screen edits the same catalog and credential services
-as native commands and never puts passwords in argv or YAML. The 0.13-only
-`top`/`clusters setup`/`clusters modify` routes have been retired.
+successful help routes. Bare `lf` prints usage and `lf --json` reports capabilities. Use `lf clusters` to configure profiles and credential references.
 
 ## 3. Work API
 
@@ -830,7 +814,7 @@ cluster. You do not need to import it or run `datasets reconcile` on the control
 `lf validate recipe.yaml` looks for an exact version in the project's controller index and,
 if not found there, in configured cluster inventories. Use `lf validate recipe.yaml --on CLUSTER`
 to also check that the selected cluster has a registered copy with a matching manifest.
-`lf run recipe.yaml --on CLUSTER` and the Console's Run Work dialog check the selected destination
+`lf run recipe.yaml --on CLUSTER` checks the selected destination
 instead of requiring a controller-side copy. Remote direct submissions pin the observed content ID
 and verify it again in the worker. These checks read metadata, not dataset assets. If the copy is on
 a different cluster, replicate it explicitly. External imports and conflicting registrations still
@@ -845,8 +829,7 @@ scientific_identity=...)` seals a pinned unregistered candidate; exact checksums
 `lf datasets compare ROOT_A ROOT_B --on CLUSTER --verifier project.module:function
 --policy policy.json --output report.json` verifies all bytes before project scientific comparison.
 `lf datasets publish-candidate ROOT --version NEW --on CLUSTER` previews bytes-only recovery;
-`--apply` publishes without repeating calculation. The Console discovers all configured locations
-and marks conflicting identities. [Dataset reconstruction](#guide-dataset-reconstruction) documents
+`--apply` publishes without repeating calculation. `lf datasets list --all` reports conflicting identities across configured locations. [Dataset reconstruction](#guide-dataset-reconstruction) documents
 the complete public contracts, safety, retention and required WISDOM changes.
 
 ROOT may also be a saved pre-copy publication request (0.17.1): exact member/source checksums and
@@ -859,10 +842,8 @@ For older retained indexes, explicitly prepare the original declaration with
 `lf datasets replicate NAME@VERSION --source SOURCE --destination TARGET` previews; `--apply`
 copies exact bytes and registers the verified placement on the target and controller.
 `--route auto|direct|relay` probes site SSH push then pull; controller relay requires explicit consent.
-Site SSH never forwards controller credentials; relay uses no local disk staging. Console
-**Datasets → DatasetVersion → Replicate…** uses the same service, confirmation and background
-progress. `--apply` acknowledges a durable operational Job; it does not claim the copy is already
-verified. You may close LF after acknowledgement. Direct SSH copies run on the source cluster
+Site SSH never forwards controller credentials; relay uses no local disk staging. `--apply` acknowledges a durable operational Job; it does not claim the copy is already
+verified. You may close LF after acknowledgement. Direct SSH copies run on the initiating cluster (source for push, destination for pull)
 without the PC; relay copies run under a detached local supervisor and need that PC online.
 Reconnect with `lf datasets transfers [NAME@VERSION]` or `lf datasets transfer-status JOB_ID`.
 The target needs `storage.dataset_root` and
@@ -870,172 +851,28 @@ an available LambdaForge runtime, not a scientific Work/GPU claim. Checksums, sa
 destination-volume admission and immutable identity remain mandatory. Conflicts fail closed;
 identical destinations are reused. See [replication](#guide-dataset-reconstruction-publish-once-replicate-exact-content).
 
+### Configured artifact transfers
+
+`LambdaForgeAPI.plan_transfer` probes configured SSH profiles from the source for push and
+from the destination for pull. Probes check peer authentication, strict host-key trust,
+the configured Python and path access without copying artifact bytes. A managed initiator
+uses its active LambdaForge data runtime. The chosen direction is pinned in the plan.
+If neither probe succeeds, the caller can explicitly authorize controller relay with
+`allow_relay=True`. A failed direct execution never switches to relay. When one endpoint is
+the controller, its normal upload or download streams directly between the two endpoints.
+
+Publication checks every destination ancestor at the receiving endpoint, before creating
+directories or staging and again before committing. A completed stream and the exact content
+hash are required. Identical destinations are reused and different bytes cause a conflict.
+An interrupted writer's recognized publication lock can be reclaimed under the filesystem
+lease. An unrecognized or incomplete lock and any abandoned staging need owner review. Keep
+the lease file in place while the destination can be used by concurrent publishers.
+
 ### 6.3 Explicit conflict management
 
-Dataset conflict management uses native preview/apply: `datasets adopt NAME@VERSION --on SOURCE
---content-id ID` chooses a fully verified future controller reference; `datasets delete/remove
-NAME@VERSION --on TARGET --content-id ID` selects one exact target identity even in a conflict.
-Delete removes owned bytes, remove keeps them; both block active consumers and archive old indexes.
-Console **Datasets → exact identity → Manage copies…** exposes the same confirmed actions.
-Other copies/old Runs are unchanged; unpinned operations remain fail-closed.
-See [details](#guide-dataset-reconstruction-conflicting-local-and-remote-registries).
+### Scientific procedures
 
-<a id="guide-cross-validation"></a>
-
-### Group-aware cross-validation, multilabel targets and JTT
-
-CV runs **inside** an ordinary `Work.run`, without a second scheduler or a model base class.
-See the executable [Python example](../examples/cross_validation.py) and
-[`cross-validation.yaml`](../examples/cross-validation.yaml). These use a synthetic dataset;
-run them with `lf run examples/cross-validation.yaml` from the checkout. Install the optional
-`lambdaforge[evaluation]` dependencies to solve stratified or size-constrained designs.
-
-```python
-from lambdaforge.data.index import DatasetIndex
-from lambdaforge.evaluation import FoldPlan, cross_validate, plan_folds
-
-# Use the exact folds already published in a managed dataset:
-plan = FoldPlan.from_members(DatasetIndex(dataset / "index.jsonl"), group_key="leakage_group")
-# Or plan a fresh design from IDs, inseparable groups and explicit strata:
-plan = plan_folds(ids, n_splits=3, groups=groups_by_id, strata=labels_by_id, seed=42)
-cv = cross_validate(plan, fit=fit, predict=predict, score=score, seed=training_seed)
-```
-
-- `plan_folds` never splits an explicit group or a transitive `must_link` component. Choose
-  the grouping policy before evaluation. Without strata it balances group sizes; with
-  categorical strata it uses a sparse SciPy MILP, minimizing missing observed classes before
-  balancing size and distributions. Inspect class counts and solver status in `plan.provenance`.
-  `require_coverage=True` refuses unachievable coverage instead of leaking samples. A category
-  absent from the entire source cannot be inferred. Optional `balance` columns are soft,
-  `size_slack` sets a hard size tolerance, and `time_limit` bounds each solve (or supply a
-  fixed `node_limit` instead). Preserve the
-  solved plan rather than re-solving against a different dataset or solver version.
-- `FoldPlan.to_dict()` can be written as a managed JSON output or dataset asset; use
-  `FoldPlan.read(..., expected_members=...)` to check its recorded identity and membership.
-  `plan.annotate(members)` supplies `partitions.fold` and a group column for a new index. It
-  rejects conflicting existing assignments. `from_members` accepts zero-based numbers or their
-  canonical decimal strings; supply a group key to check published leakage constraints.
-- `fit(FoldFit)` builds a fresh model and sees only outer **training** IDs; with
-  `inner_splits=...` it also receives a group-disjoint inner plan for validation, selecting
-  thresholds or tuning. `predict(model, evaluation_ids)` must return exactly one value per ID.
-  `score(predictions)` can score any prediction payload. The result separates per-fold scores,
-  mean/sample SD across folds with defined support, and a score computed on pooled out-of-fold
-  predictions. Selecting a subset never returns pooled OOF metrics. `fit_contexts` records
-  the seeds and inner plans; pass them back as `inner_plans={fold: plan, ...}` to reuse them
-  across variants without solving again. `on_fold` can record progress and artifacts via Work.
-
-Fit normalization, imputers and fold-local pretraining on training IDs only, before predicting
-the corresponding evaluation fold. Choose thresholds and stop epochs on inner validation, not
-on outer labels. Do not choose a model by outer OOF score and then report the same score as an
-independent estimate. CV orchestrates the folds sequentially within a Run; it does not checkpoint
-models or fit a deployment model automatically. For resumable fit callbacks, use the assessed
-plan identity and the fold namespace with Work checkpoints. These are normal consumer Python
-APIs, not new YAML keywords.
-
-**Targets.** A member index can already hold named categorical labels, independent binary
-labels, continuous values and small vectors. Store dense targets (e.g. images, spectrograms
-or per-point fields) as registered assets with a format/schema owned by your project. CV splits
-*samples*, irrespective of target shape. Use one categorical channel for multiclass, several
-binary channels for multilabel and explicit bins if you choose to stratify a continuous target.
-Do not pass a dense map directly as a stratum. `multilabel_metrics` accepts `[N,C]`
-probabilities, targets, a Boolean observation mask and per-label thresholds. Missing does not
-mean negative; AUROC/AP are undefined when either class is absent. It reports per-label,
-micro and macro results with support. `BinaryCrossEntropyWithLogitsLoss` and
-`MeanSquaredErrorLoss` accept optional `mask_key` and `sample_weight_key`; mean reduction
-divides by observed elements rather than the minibatch weight sum. Use native multiclass cross
-entropy for exclusive class IDs. With `SklearnEstimator`, check capabilities: native
-multioutput is supported by trees/forests; array/probability layout is backend-native.
-
-**Just Train Twice.** `lambdaforge.training.orchestration.just_train_twice` takes the exact
-training IDs, a fresh-model `fit(weights)`, a training-only `scan(model, ids)` and an
-`error_weight > 1`. It fixes the error set after the first fit and passes normalized sample
-weights to the second. `multilabel_errors` marks a sample when any *observed* label is wrong;
-fully unlabeled samples remain unassessed. For regression or dense targets, define what an
-error is explicitly. Select where the second stage starts with `start_from`:
-
-- `"initial"` (default): call `refit(weights)`, or call `fit(weights)` again, with a fresh
-  model. Both stages can load the same approved pretrained initialization.
-- `"best"`: call `continue_fit(chosen, weights)` with the exact state returned by `fit` and
-  used by `scan`. Return the best checkpoint from inner validation in `fit`; the framework
-  does not infer it from the last epoch. The continuation callback explicitly owns optimizer
-  and scheduler restoration. This mode skips the second fit if no weights would change.
-
-Provide both callbacks to switch modes with only `start_from`. Second-stage acceptance by
-validation is a separate policy owned by the project. The weights can feed native losses or
-sklearn's `sample_weight`. See
-[Liu et al., ICML 2021](https://proceedings.mlr.press/v139/liu21f.html) for the original method.
-
-For clustering diagnostics, `cluster_medoids` selects actual members from Euclidean vectors
-or a precomputed dissimilarity matrix. `neighborhood_agreement` reports shared-neighbor
-fraction on common IDs with explicit support, excluding unresolved ties at the cutoff.
-
-<a id="guide-reusable-training"></a>
-
-### Resumable training, iterative JTT and portable evaluation
-
-Run the synthetic [Work](../examples/reusable_training.py) with
-`lf run examples/reusable-training.yaml` to try all four APIs without a real dataset.
-
-**Iterative JTT.** Keep `just_train_twice` for the original two-stage behavior. To replace a
-project-local validation-gated round controller, prepare an immutable initialization with
-`self.checkpoints.file` (including any one-time pretraining). Then call:
-
-```python
-from lambdaforge.training.orchestration import iterative_jtt
-
-result = iterative_jtt(
-    self.checkpoints, train_ids,
-    namespace="fold-0/jtt", protocol_id=exact_protocol_id,
-    initial_checkpoint="fold-0/pretrained.pt",
-    fit=fit_round, scan=scan_training_errors, evaluate=validation_score,
-    max_rounds=4, start_from="best", mode="max", minimum_improvement=0.01,
-)
-```
-
-`fit_round(round)` builds a **new** managed file at `round.checkpoint_key`, starting from
-`round.source` and using `round.weights` on the stated training IDs. Use
-`self.checkpoints.file(round.checkpoint_key, build=...)` after the selected fit is
-complete. Never overwrite the source; commit within-round state in a separate namespace.
-`"initial"` reuses the same frozen initialization each time. `"best"` uses the last accepted
-checkpoint. `max_rounds` includes the initial fit. Scans receive only the exact sorted training
-IDs and return one Boolean or `None` (unassessed) per ID. The error set is refreshed after each
-accepted round; weights are fixed for the next round and normalized over the population, never
-per batch. No differentiated weights, exhausted budget, or a rejected candidate stops the loop.
-Only inner validation can assess a candidate; never use test or the outer evaluation fold.
-
-`result.checkpoint` is the accepted state even after rejection. `result.history` includes the
-rounds, source and candidate identities, weights, score and decision. The same call resumes
-registered rounds. A candidate saved before interruption is evaluated without fitting it again;
-evaluation/scanning can repeat if its decision had not been committed. The application supplies a
-stable, exact `protocol_id` for its fit/data/validation configuration and uses a separate namespace
-for each fold. Changes to the declared plan are rejected rather than silently treated as a retry.
-
-**PyTorch loops.** Replace an application-specific epoch continuation store with
-`TorchCheckpoint(self.checkpoints, namespace="fold-0/fit")` from `lambdaforge.training`.
-Call `restore_latest(model=..., optimizer=..., scheduler=..., amp=..., generators=...)` after
-constructing compatible objects and before opening the next iterator. It returns `None` for a
-new fit, or `completed_epochs` and `application`. Iterate from that epoch count and call
-`save_latest(epoch + 1, ...)` only after finishing the epoch, optimizer, scheduler and AMP
-updates. Named `torch.Generator` objects and global Python/NumPy/PyTorch RNG are restored.
-Pass explicit `cuda_devices=(...)` for the CUDA RNG you actually use, and put private generator
-states, patience counters or other caller state in `application` (tensors and plain containers).
-There is no implicit mid-epoch replay contract. Bitwise continuation assumes a compatible
-runtime, device and deterministic operations. `save_best` / `restore_best` select independent
-model-only inference weights; they never alter the latest resume head or restore its RNG.
-Use native Work outputs for durable inference publication. Snapshots are immutable and subject
-to normal checkpoint retention; choose a cadence appropriate to the model size.
-
-**Groups.** `group_diagnostics(ids, predictions, targets, mask=..., assignments=..., score=...)`
-joins numeric arrays by sample ID with existing `GroupAssignment` records. Supply
-`"assigned"`, `"noise"`, `"weak"`, or `"missing"`; an omitted ID stays missing. Group
-reports carry observation counts, distributions and task-specific metrics via
-`score(predictions, targets, paired_mask)`. Empty support never invokes the scorer. No clustering
-or assignment strength cutoff is fitted, and weak assignments keep their original group and score.
-
-**Topology.** Fit `SuperlevelMergeTree` as before, then use `MergeTree.save(path)` /
-`MergeTree.load(path)` or write `tree.to_dict()` as a managed JSON output. The versioned
-format preserves vertex order, original weights and the event forest, so loaded
-`components_at(threshold)` needs no edges and does not rerun the filtration.
+Define cross-validation, grouping, learning and evaluation in consumer Python or in a LambdaTrain procedure. Use managed datasets for exact membership and split provenance. Persist scientifically relevant outputs and checkpoints through the Work lifecycle.
 
 ## 7. Sequence, parallelism, seeds and search
 
@@ -1104,8 +941,7 @@ Long Studies retain their immutable scientific initialization in `study/controll
 (types, log scales and conditional `when` rules), resolved policy and seed-stream metadata.
 `recent` is only a 25-action display tail. Older Studies recover initialization once from their
 append-only controller history when available; missing required metadata produces an explicit
-error. Live summaries reuse the controller's persisted scientific snapshot, so opening the console
-cannot reinterpret the equivalence margin or turn a log search dimension into a linear one.
+error. Live summaries use the persisted objective margin and parameter geometry.
 
 Seed variability is learned from repeated candidates, never from differences between architectures.
 `unresolved` means no within-candidate scale; `provisional` means a scale is identified but its
@@ -1243,7 +1079,7 @@ After their objective values arrive, `sampler: auto` prefers optional BoTorch mi
 falls back to a dependency-light mixed k-NN acquisition if the extra is absent, observations are
 still insufficient or GP fitting is numerically unsafe. `sampler: knn` forces the base backend;
 `sampler: botorch` requests BoTorch but still fails safe to k-NN. Only proposed candidates appear in
-the Research Console. This is a genuinely joint decision model: numeric dimensions, categorical dimensions and
+the persisted Study summary. The model jointly uses numeric dimensions, categorical dimensions and
 conditional active/inactive indicators share one input vector, so posterior predictions can depend
 on interactions. When repeated seeds provide a standard error, it is passed as observation noise;
 qLogNEI then selects from the finite candidate pool while accounting for noisy observations and
@@ -1427,13 +1263,12 @@ matched-context analysis finds that the same logical Run is especially informati
 value or interaction, `SCIENTIFIC_CONTINUATION` resumes its durable checkpoint with the same Trial
 and seed as a new Attempt. Competitive pruning is disabled for that Attempt; checkpoint/fidelity
 boundaries, scheduler preemption, resources and global Run/time budgets still apply. It consumes no
-new `trials` candidate slot. The Research Console displays the original prune epoch, continuation
+new `trials` candidate slot. The evidence records the original prune epoch, continuation
 Attempt and target question together.
 
 ### Scientific questions, confidence and practical regions
 
-The controller and final `StudyAnalysis` call the same `ScientificQuestionAnalyzer`; the TUI does
-not fit a competing explanation model. Each parameter has exactly one current conclusion:
+The controller and final `StudyAnalysis` call the same `ScientificQuestionAnalyzer`. Each parameter has exactly one current conclusion:
 `PREFERRED`, `PREFERRED_REGION`, `PRACTICALLY_EQUIVALENT`, `WEAK_PREFERENCE`, `FLAT`,
 `CONTEXT_DEPENDENT`, `NO_CLEAR_PREFERENCE` or `UNRESOLVED`. Each eligible pair is similarly
 classified as material/weak interaction, additive or unresolved. Conditional parameters report
@@ -1738,7 +1573,7 @@ recovery, preserving honest scientific evidence instead of hiding a missing cand
 Study resource evidence lives under `hpo-control/resources/`: bounded observations, OOM evidence,
 admission decisions and the current commitment ledger. Compatible Work/code/environment/hardware
 signatures warm-start later project Studies; incompatible records do not become exact priors. The
-Research Console Resources tab renders the same read model: physical free memory, external usage,
+resource report uses the same read model: physical free memory, external usage,
 current/future commitment, predicted headroom, P(fit), blocking reason and backfill explanation.
 Final Study Analysis records resource-conditioned sampling so an under-sampled heavy region is not
 described as scientifically poor.
@@ -1796,7 +1631,7 @@ The first Attempt receives `self.fidelity.current == 0` and `target == 5`. A pro
 same scientific identity/checkpoint root and receives cumulative targets 15, 45 and 100. The Work
 must advance only from `current` to `target`, save resumable state through `self.checkpoints`, and
 log the objective at each useful step. It must not restart the entire target budget. Confirmation
-Runs always target `maximum`. `LightningRunner` implements this contract automatically by limiting
+Runs always target `maximum`. `LambdaTrainWork` implements this contract automatically by limiting
 `max_epochs`, persisting a managed `last.ckpt` and passing it to the next Attempt; custom trainers
 must implement the same semantics explicitly. Without `fidelity`, normal full-budget behavior is
 unchanged.
@@ -1830,7 +1665,7 @@ authored fidelity rung exists, that rung is the decision horizon. Otherwise the 
 one recent observed window, and a candidate still competitive at the exact common checkpoint
 cannot be stopped solely because its fitted local slope is worse. This prevents long, unsupported
 extrapolations while retaining conservative early termination of repeatedly inferior curves.
-`LightningRunner` forwards its validation metric and honors requests at batch boundaries. A
+`LambdaTrainWork` forwards its validation metric and honors requests at batch boundaries. A
 final-only metric still enables adaptive seeds but cannot stop the current training early.
 
 ### 7.5 Live study observability
@@ -1855,7 +1690,7 @@ Remote reads follow the visible view, not the size of the Execution:
   HTML research catalogue. Final analysis is persisted by the worker. Provisional post-hoc analysis
   is computed/cached on the execution host only when requested, in a separate read process, never
   in the scheduling heartbeat. HPO itself does not refit this analysis. Explicit HTML export loads
-  the complete analysis instead of substituting the lightweight console model.
+  the complete analysis.
 
 Older rich summaries/indexes are projected on their execution host, never downloaded wholesale.
 All Study read views use 512 KiB byte pages with generation checks; unchanged refreshes return only
@@ -1868,7 +1703,7 @@ contexts are reported as insufficient evidence, not a failure of the running Stu
 process passes that geometry explicitly to older immutable worker environments, so updating the
 controller does not require restarting the Study to apply this read-side correction.
 
-the Research Console uses this hierarchy:
+persisted evidence follows this hierarchy:
 
 ```text
 Work
@@ -1905,7 +1740,7 @@ report `null` uncertainty fields instead of invented certainty. This audit is re
 diagnosis; it never changes recorded objectives or invents the counterfactual result of a genuinely
 pruned Run.
 
-the Research Console consumes the same controller evidence rather than fitting a second HPO model. Its candidate
+the analysis reads the persisted controller evidence. Its candidate
 view shows composite utility mean/standard error, aggregation, same-checkpoint raw and normalized
 components, weights/contributions, constraints and diagnostic Pareto membership. The HPO panel
 shows active/available slots, queued/paused Runs and the latest action's score, controller-value
@@ -1921,7 +1756,7 @@ It labels evidence low/medium/high with conservative sample floors and an associ
 comparison that would reduce ambiguity. The header separately reports the controller's actual
 latest action plus comparable, provisional and censored counts. Marginal associations can be confounded by correlated parameters, conditional
 activation, unequal seeds or partial fidelity, whereas the sampler reasons over the mixed
-multivariate space. The console therefore says “appears associated”, never causal or guaranteed.
+multivariate space. Report wording is “appears associated”, never causal or guaranteed.
 The controller view keeps two deliberately separate concepts. Parameter and pairwise diagnostics contain these
 descriptive, non-causal summaries. `SURROGATE BELIEF` is the retained lightweight output of the
 actual last GP/k-NN refresh: backend, target fidelity, pending count, leading predicted candidate or
@@ -1939,7 +1774,7 @@ Descriptive response and joint coverage begin with two observations; predictive 
 three, while confidence labels retain conservative sample floors. A newer observer locally
 rebuilds an older bounded snapshot from candidate telemetry, so live remote studies do not require
 a restart merely to obtain a newer diagnostic view.
-The console also prints declared outcome constraints and infeasible-candidate counts. The same JSON
+The JSON view includes declared outcome constraints and infeasible-candidate counts. The same JSON
 is `overview` → `work.items[].study.hpo_analysis`; recent structured actions are in
 `.controller`, bounded to 25 events, and actual sampler diagnostics in `.surrogate_belief`.
 
@@ -1960,43 +1795,7 @@ recall—are consumed exactly as logged. LambdaForge does not optimize their cla
 threshold, select a per-candidate threshold or equate them with AUROC/AUPRC. Threshold selection is
 part of the Work's evaluation protocol and must remain scientifically comparable.
 
-The Run view is split into two regions. The upper region contains the complete aligned parameter
-list, live duration/timing summary and up to four learning curves. Compact previous/next buttons and
-a numbered selector provide mouse control; `n` and `p` remain keyboard shortcuts. The epoch table
-puts every recorded scalar in its own column and scrolls horizontally. Up/down selects an epoch,
-the selection is marked red on every applicable curve, and the objective-best epoch remains a green
-marker and highlighted row. Enter/right opens the same evidence vertically when that is easier to
-read. Duration is computed from `started_at_utc` while active. Measured
-`epoch_time_s` and `validation_time_s` replace the labelled elapsed-per-epoch estimate as soon as
-telemetry arrives. Run detail refreshes outside the terminal event loop.
-
-Curves are read with a byte bound and reduced to 10–500 representative points while retaining
-endpoints and the exact objective-best epoch; the TUI requests 80. Logs are bounded for interactive refresh and no telemetry reader
-mutates scientific evidence.
-
-The Textual Research Console consumes these bounded curves without changing their evidence. Rich
-terminal presentation is optional to scientific execution and machine output remains plain JSON.
-Cluster/study resource details use the same persisted resource snapshots and admission reasons.
-
-Collection and presentation are separate. `LightningRunner` retains every bounded finite scalar,
-but projects may select the curves drawn by the Research Console with shell patterns:
-
-```python
-from lambdaforge.training import LightningTrainConfig
-
-training = LightningTrainConfig(
-    epoch_console_include=["train_loss", "val_*", "*_time_s"],
-    epoch_chart_include=["val_*", "epoch_time_s", "validation_time_s"],
-    epoch_chart_exclude=["*_aux"],
-    epoch_metric_display_names={"val_balanced_accuracy": "Balanced accuracy"},
-)
-```
-
-`epoch_console_include`/`epoch_console_exclude` select the per-epoch human log table; the chart
-patterns independently select only TUI presentation. CSV selection remains available through
-`epoch_metrics_include`/`epoch_metrics_exclude`. `epoch_metric_display_names` changes only visible
-Research Console labels; metric identity, objective lookup and stored values remain unchanged.
-Common validation, training and resource names are humanized automatically.
+`lf show WORK --run KEY --json` exposes the recorded Run detail. Curve reads are bounded and retain endpoints and the exact objective-best epoch. Measured `epoch_time_s` and `validation_time_s` remain distinct from elapsed estimates.
 
 The default order gives the objective first, then `epoch_time_s`, `validation_time_s`, memory,
 validation and training metrics. CUDA memory names are precise: `gpu_mem_mb` is peak live tensor
@@ -2010,9 +1809,7 @@ upfront. After each packed Run,
 its dedicated process exits and releases the complete CUDA context before the slot is admitted again.
 
 There is no training-specific execution type. Local validation marks any ordinary Work declaring
-`search` or multiple `seeds` as expecting a parameter study. Consequently the study screen is
-available during `preparing`; it explains that telemetry is pending until the current worker creates its
-bounded index. This declaration is also present as `work.items[].study_expected` for machine
+`search` or multiple `seeds` as expecting a parameter study. The machine view signals the expected Study during `preparing`, before telemetry is available. This declaration is also present as `work.items[].study_expected` for machine
 clients. `study` remains `null` until live evidence exists. Runs launched by an older worker cannot
 retroactively emit per-Run telemetry and require a new execution with the updated remote runtime.
 The Study workspace keeps cancellation available while `study` is still `null`; it uses the exact
@@ -2023,7 +1820,7 @@ Several workflow steps, a parallel level and `self.map()` concurrency do not by 
 parameter study: those Works retain the ordinary Attempt/log navigation and create no study index.
 This semantic inference avoids a presentation-only YAML switch that could contradict execution.
 
-`LightningRunner` automatically records finite scalar callback metrics after validation. Its
+`LambdaTrainWork` automatically records finite scalar callback metrics after validation. Its
 `EpochStats` callback supplies epoch duration and the bridge measures validation duration. Code
 using another trainer should emit generic metrics—there is no trainer-specific Work API:
 
@@ -2039,7 +1836,7 @@ drill-down is readable even if the outer Job has 24 active children. `metrics.lo
 numeric evidence and drives curves/objectives; `progress.update` is coarse progress; logging is
 human explanation. Do not encode curves by printing them.
 
-Machine consumers use the same read model instead of scraping the TUI:
+Use the bounded JSON commands for programmatic reads.
 
 ```bash
 lf overview --json
@@ -2049,16 +1846,11 @@ lf logs WORK --run trial-00017-seed-4 --tail 300
 ```
 
 `work.items[].study` contains only compact counts, objective and leader metadata. Open one Study
-and Trial in the console to obtain its Run keys without fetching every Run. `show --run` returns
+to obtain its Run keys without fetching every Run. `show --run` returns
 structured parameters, latest values, down-sampled curves, bounded log, failure, evidence paths and
 the finalized managed-artifact inventory. Human output highlights each preferred usable artifact
 path; `--json` preserves its checksum, size, role, MIME type, managed/published locations, retention
-and metadata. The Research Console exposes the same inventory in the selected seed's **Artifacts**
-tab. This is metadata-only inspection: it neither copies nor opens remote files. Artifacts do not
-appear before successful output finalization;
-`--curve-points N` selects 10–500 points. `logs --run` emits only that Run's log. Poll JSON for a
-headless UI; `--follow` is intentionally reserved for outer logs because the Research Console already provides
-safe live per-Run refresh.
+and metadata.
 
 ## 8. Execution, identity and reuse
 
@@ -2077,16 +1869,16 @@ Remote control-plane submission also refuses an active same-fingerprint/same-tar
 
 ### Recover an interrupted Study
 
-`lf retry STUDY` and the Study workspace's **Resume Study…** button use the same recovery service.
+`lf retry STUDY` uses the native recovery service.
 The selector identifies a failed/cancelled/timed-out attempt on the original cluster. The service
 reads an exact bounded recovery preview on that host, stages current code in a new Job and reconnects
 the runner to the original owned Execution directory. It never copies weights or bulk artifacts
-merely to retry: only compact console indexes and decision references move to the new Job. Original
+merely to retry: only compact read indexes and decision references move to the new Job. Original
 logs, scalar files, checkpoints and evidence remain referenced in place.
 
 Recovery resolves seeds in the original persisted namespace, not the new Job's staging directory.
 Explicit values/order and automatic stream coordinates remain unchanged; missing/corrupt coordinates
-or changed seed policy are refused. In the Console, Logs and Resume Study target the latest Job.
+or changed seed policy are refused. `lf logs STUDY` targets the latest Job.
 Until it publishes telemetry, prior owned Trial/Run evidence stays visible without replacing the
 latest Job's lifecycle state. No YAML workaround or identity-check bypass is required.
 
@@ -2110,10 +1902,9 @@ not reset. Aggregate status uses the latest Attempt of each logical Run so a rec
 not poison success; exhausted recovery still reports failure honestly.
 
 `lf retry STUDY --accept-code-change` explicitly acknowledges a compatible code fix: the researcher
-must know that earlier metrics and checkpoint formats remain valid. The console exposes the same
-unchecked-by-default acknowledgement. When the preview detects changed project code, submission
-is refused before creating a recovery Job unless acknowledged; Resume remains disabled until the
-checkbox is selected. The freshly staged worker checks compatibility again. This does not waive
+must know that earlier metrics and checkpoint formats remain valid.
+When the preview detects changed project code, submission
+is refused before creating a recovery Job unless acknowledged. The freshly staged worker checks compatibility again. This does not waive
 checks on configuration, inputs, objective,
 seed streams or search policy. If the fix invalidates earlier results, launch a new Study instead.
 The original `execution.json` stays immutable; `current-code.json`, per-Run provenance and append-only
@@ -2151,14 +1942,7 @@ explicit access. Product catalogs are project-owned, not disposable Job or cache
 does not yet implement automatic dependency waiting/replanning or complete distributed Fleet export.
 `lf import PACKAGE` verifies single-host exports; `--apply` registers portable evidence and sealed
 products without execution. Original provenance remains intact; imported records are read-only,
-not native recovery state. Console **Studies → Import Study…** (also in Products) exposes the same
-verified, confirmed workflow with a directory picker. Registered imports appear in Studies and
-Overview with an imported/read-only label, retaining their captured status. Trial/seed drill-down
-reads local retained metrics, logs and artifacts; Analysis reads included evidence without refitting.
-No imported snapshot exposes remote cancel/retry controls. Reapply an older import once to add the
-local presentation indexes. Root refresh never reparses a large imported result. The verified native
-aggregate `result.json` has no fixed 64 MiB ceiling; inventory size/SHA and strict JSON/provenance
-validation remain mandatory. Verification and registration run off the Console event loop.
+not native recovery state.
 
 Each Attempt writes `result.json`, `environment.json`, `work.log`, metrics JSONL, optional progress,
 outputs and artifacts. An Execution writes `execution.json` and aggregate `result.json` atomically.
@@ -2189,7 +1973,7 @@ The exact automatic metadata audit is:
 | artifacts and datasets with checksums/IDs | output publisher | fetch, verification, lineage and independent dataset lifecycle |
 | status, failure and resume flag | runner | retry choice and diagnosis |
 | Job ID when scheduled | control plane/supervisor | connect scientific Attempt to scheduler logs/control |
-| allocated/observed usage and progress when available | supervisor/provider | `overview`, the Research Console and performance diagnosis |
+| allocated/observed usage and progress when available | supervisor/provider | `lf overview --json` and performance diagnosis |
 
 YAML output declarations, user-controlled fingerprints, scheduler paths in scientific identity,
 duplicate complete package dumps and fabricated allocation/usage fields were excluded because no
@@ -2217,9 +2001,7 @@ editing the YAML nor repeating training.
 Remote export first creates a ZIP64/Deflate archive and always removes it after transfer. Local
 transfer and extraction temporaries are allocated below `LOCAL_PARENT`, not system `/tmp`; ensure
 that filesystem can hold the compressed archive plus one extracted package. Safe hard links avoid
-duplicating extracted bytes during atomic assembly. In the Research Console export is a background
-operation: leave the Study workspace freely and follow phase, elapsed time and compressed size in
-the global **BACKGROUND** panel.
+duplicating extracted bytes during atomic assembly.
 
 `--profile default` is the portable audit profile: exact scientific results/controller decisions
 remain complete, metric trajectories are deterministically endpoint-preserving down-sampled when
@@ -2257,15 +2039,12 @@ Without `--queue`, submission retains the existing concurrent behavior: a later 
 not automatically serialized or cancelled. Queue scope is project/placement, not other projects
 or users. Ordinary resource/GPU admission still protects against external occupancy.
 
-In bare `lf`, open **Run Work**, choose the YAML/cluster and tick **Queue after earlier Studies / Works**.
-**View execution queue…** shows order, names, admission phase and the last recorded Job state,
-with explicit Refresh and Back controls. This is metadata, not a fresh liveness probe or Study/Run history.
-The ordinary Work/Study views show provider `queued` state and retain logs/cancel controls.
+Use `lf queue --on CLUSTER` to inspect queue order, admission and last recorded Job state.
 
 Preparation is still the normal detached submission lifecycle: validation, bundle, exact inputs
 and managed environment are prepared before provider acknowledgement. The queued YAML is pinned;
 editing it during preparation rejects that submission rather than changing its intended revision.
-You may close the Console while its detached preparer runs, but **keep this PC online until every
+The detached preparer survives terminal exit. However, **keep this PC online until every
 desired Job has reached provider `queued` or `running`**. After that hand-off, supervisors and FIFO
 metadata live on the cluster: no laptop dispatcher or open terminal is needed. A `preparing`
 ticket is not a promise that all inputs/code have already reached the remote host.
@@ -2286,7 +2065,7 @@ does not consume scientific training wall-time; native resource limits apply onc
 
 The next entry runs after **any terminal outcome** (success, failure, cancellation or timeout),
 not only success. This is scheduling, not a scientific dependency DAG or automatic retry. To cancel
-an entry use the existing confirmed Console action or native selector lifecycle, for example:
+an entry use the native selector lifecycle, for example:
 
 ```bash
 lf cancel JOB_ID --dry-run
@@ -2315,7 +2094,7 @@ Fleet discovery: `lf fleets list/show/offers`; operator catalog controls:
 `lf fleets drain/disable/enable FLEET CLUSTER [--apply]`. Observations do not grant GPUs and these
 controls never stop active Jobs. `lf run CONFIG --on-fleet NAME [--dry-run]` uses a durable local
 coordinator and prepared managed allocations for fresh adaptive/fixed/repeated/automatic paired Studies, with
-one native planner and final analysis. Run Work offers the same Fleet selector. Live/terminal Run
+one native planner and final analysis. Live/terminal Run
 show/logs resolve the exact member owner; bounded current/best scalar views never read remote
 paths locally. Curves/logs remain lazy; cancel/delete operate on the whole owned family.
 Native ordered scalar streams and exact central pruning support fresh adaptive HPO.
@@ -2326,11 +2105,7 @@ The common internal prepared executor delegates to ControlPlane/JobService and v
 environment/code identities and canonical input relocation. Host-side result observation is batched;
 physical observations never authorize unallocated GPUs.
 
-Humans configure the same profile in bare `lf` → Clusters. Common fields appear first and focused
-options provide contextual meaning/risk; advanced SSH, environment, path and GPU policy fields stay
-progressively disclosed. Save, test, bootstrap and doctor remain separate explicit actions. The
-console calls catalog and credential services directly and never stores passwords in the profile.
-Automation uses the native commands:
+Manage the profile with the native commands below.
 
 ```bash
 lf clusters add gpu --host HOST --user USER --workspace /remote/work \
@@ -2443,7 +2218,7 @@ machine-readable document.
 
 Every normal `lf run` validates and identifies locally, creates a durable preparation Job and
 returns; this is also true for the built-in `local` target. The detached controller then prepares
-the target and asks its scheduler, while the Research Console, `lf show` and `lf logs` remain authoritative.
+the target and asks its scheduler, while `lf show` and `lf logs` remain authoritative.
 `--dry-run` is direct and read-only. `--wait-for-submit` keeps the terminal attached through
 preparation, not through scientific execution. For SSH, preparation resolves runtime, verifies
 declared shared project inputs, builds/cache-checks wheels and bounded-input bundles, and stages one
@@ -2645,19 +2420,8 @@ direct SSH jobs never execute in the shared cache. The embedded controller-side 
 local and staged scientific fingerprints equal. On a remote Work, `source_dir` is this staged,
 installable consumer source context rather than the controller's nonexistent physical path.
 
-the Research Console is the semantic interactive view. Up/down traverse clusters and Work rows as one list.
-For a study, Enter or right arrow drills through Trials, seed Runs and the live Run dashboard; `a`
-opens its outer numbered scheduler Attempts. Other Works drill directly into numbered Attempts and
-full logs. A terminal study without a published study index falls back to its outer Attempts, which
-preserves ordinary output and the terminal error even when failure preceded telemetry publication.
-Within a failed seed Run, `e` expands type/message/phase/result path/traceback; in a full Attempt log
-the same key toggles persisted traceback detail. Left goes back. Every open log refreshes
-automatically while preserving manual scroll;
-when positioned at the end it follows new output. Long operational Job IDs stay out of this primary
-path and remain available
-through `lf jobs` and the machine-readable overview. `self.progress.update` reaches the supervisor's durable
-state and therefore this view; active SLURM Jobs read the same bounded progress snapshot from their
-owned workspace. `lf overview --json` exposes equivalent machine data.
+`lf overview --json` exposes semantic Work, Attempt and Job state. If a Study ends before telemetry arrives, its Job logs retain the ordinary output and failure. `self.progress.update` writes bounded progress evidence to the owned Job workspace.
+
 `lf jobs ...` remains the advanced authority for scheduler IDs, raw logs, cancellation, retry and
 provider reconciliation. Each local Job persists its absolute provider roots, so detached
 submission, later observation, logs and deletion remain independent of the caller's current
@@ -2712,7 +2476,7 @@ unpublished successful artifacts and lightweight evidence, rejects unsafe roots/
 idempotent. This also lets upgraded installations reclaim safe bulk left by older Jobs.
 
 For a terminal remote Work, preview with `lf delete WORK --json`; after review, apply with
-`lf delete WORK --apply --json`. The Console and `WorkService.delete(selector, apply=False)`
+`lf delete WORK --apply --json`. `WorkService.delete(selector, apply=False)`
 use the same service. Each operation checks that a Python allowed by the target profile can
 start and load the native deletion collector. A managed profile can use its active environment,
 its configured Python or an already activated runtime (including the legacy environment pointer).
@@ -2726,24 +2490,16 @@ profile at an existing Python with compatible LambdaForge APIs or explicitly rev
 recovery with `lf clusters bootstrap CLUSTER --project . --dry-run`. Run a fresh deletion preview
 after the reader is restored.
 
-Cluster **Clear storage…** uses the same preview/apply authority, confirms categories and shows
-background feedback. **Clear output** is not disk cleanup. The [storage guide](#guide-storage) documents
+The [storage guide](#guide-storage) documents
 physical-volume reservations, safety pressure, quotas/LRU, checkpoint grace/pins/publication proofs,
 Fleet/SLURM fit and current boundaries. Normal probes read only filesystem/lease metadata.
 `lf storage status --on CLUSTER` explicitly inventories usage. `lf storage reconcile --on CLUSTER`
 reports drift; `--apply` atomically updates the diagnostic ledger, never deletes scientific bytes.
 Managed publication snapshots reserve on their actual destination volume, not the Run volume.
 
-Inside the Research Console, `d` confirms deletion of the selected terminal Work or numbered Attempt;
-`D` confirms deletion of every terminal history entry. Active Jobs are never removed. Deletion runs
-outside the terminal event loop, removes the exact provider workspace plus local Job events and
-submission record, and preserves published datasets, caches, environments and unrelated Jobs.
-`lf jobs clear` provides the non-interactive preview and `lf jobs clear --apply` performs the same
-whole-history operation, reporting failures without discarding the affected local record.
-
 A narrower automatic retention pass runs at terminal completion. It deletes partial managed
 artifacts from failed/interrupted Attempts and verified internal duplicates of successful
-`publish_to` outputs. It preserves every lightweight fact needed by the Research Console, `lf logs`, results
+`publish_to` outputs. It preserves every lightweight fact needed by `lf logs`, results
 and reproduction; `retention.json` records reclaimed bytes. Superseded immutable managed
 environments are also pruned after a verified replacement is activated, except the active prefix
 and prefixes referenced by live/recovered Jobs. Successful unpinned checkpoints are eligible only
@@ -2765,7 +2521,7 @@ Attempt environment provenance remains after reconstructible environment bytes a
 | `validate` | complete local configuration/class/input validation |
 | `explain` | signature/doc/default/resource explanation |
 | `run` | the only scientific execution command |
-| bare `lf`, `overview` | Textual human console and machine global control-plane view |
+| `lf overview --json` | machine global control-plane view |
 | `show`, `logs`, `cancel`, `retry`, `delete` | semantic Work operations |
 | `jobs ...` | low-level Job control; `clear [--apply]` cleans terminal history |
 | `clusters ...`, `doctor`, `resources` | scriptable target setup and diagnosis; bootstrap accepts `--project` and read-only `--dry-run` |
@@ -2780,442 +2536,15 @@ and `--debug` for tracebacks. Unsupported authoring commands and dataset build d
 all computation is `lf run`.
 
 See [Developer experience](#guide-developer-experience) for tested authoring, shell, agent setup,
-Console filtering and paged result-table examples, including the explicit unfinished boundaries.
+paged result-table examples, including the explicit unfinished boundaries.
 
 ## 13. Clustering
 
-Strategies live in individual class modules under `clustering/algorithms/`; shared contracts
-have their own class modules. Public `lambdaforge.clustering` imports remain unchanged.
-Whole-object [FGW distance](#20-fused-gromovwasserstein-distance-fgw) is a separate API, not
-an additional clustering strategy.
+Define clustering, distance functions and diagnostics in the consumer or a declared scientific package such as LambdaModels. Publish fitted models, outputs and comparison evidence through Work. The authored metric and its interpretation remain part of the project.
 
-Install with `python -m pip install "lambdaforge[clustering]"`. Importing `lambdaforge` and
-`lambdaforge.clustering` remains valid without scikit-learn; invoking a clusterer without the extra
-returns an actionable installation error. The backend is scikit-learn >=1.3,<2 because that is the
-first supported line containing its mature HDBSCAN implementation.
+## 14. Learning and model integration
 
-```python
-import lambdaforge as lf
-
-clusterer = lf.clustering.HDBSCAN(
-    min_cluster_size=20,
-    min_samples=5,
-    distance="euclidean",
-    threads=8,
-)
-result = clusterer.cluster(features)
-```
-
-The package is outside `lambdaforge.nn`: clustering accepts general feature matrices and is not a
-neural layer. It does not create another component registry. Direct concrete classes are clearer
-than a name factory, and custom behavior extends the small `Clusterer` ABC directly.
-
-All clusterers accept a finite, nonempty NumPy array or PyTorch tensor of shape `[N, F]`. Tensors are
-explicitly detached and normalized through CPU because sklearn clustering is non-differentiable.
-Compatible algorithms additionally accept explicit `[N,N]` inputs with
-`distance="precomputed"`; see [validation and memory policy](#precomputed-dissimilarities).
-For a custom `Distance`, pairwise evaluation follows that module's parameter/buffer device and
-dtype, then detaches the matrix to CPU for the backend. Every class
-implements `cluster(X) -> ClusteringResult`. The immutable result has `labels`, `n_clusters`,
-`noise_count`, `noise_fraction` and serializable `diagnostics`; optional `centers`, `inertia` and
-`probabilities` are `None` unless the algorithm produces real values. Noise is consistently `-1`.
-
-| Clusterer | Important parameters | Distances | Specific evidence |
-|---|---|---|---|
-| `KMeans` | `n_clusters`, `seed`, `n_init`, `max_iter`, `threads` | Euclidean or squared-Euclidean semantics only | centers, inertia |
-| `MiniBatchKMeans` | KMeans fields plus `batch_size` | Euclidean or squared-Euclidean semantics only | centers, inertia |
-| `DBSCAN` | `eps`, `min_samples`, `threads` | Euclidean, Manhattan, Minkowski, Chebyshev, cosine; explicit precomputed or `Distance` | noise |
-| `HDBSCAN` | cluster size/samples/selection, `threads` | same density native set; explicit precomputed or `Distance` | noise, probabilities |
-| `Agglomerative` | `n_clusters`, `linkage`, threshold | Ward: Euclidean only; other linkages use declared native/precomputed | labels |
-
-String aliases are case-insensitive and canonical (`l1/cityblock`, `l2`, `sqeuclidean`). There is
-exactly one pointwise custom distance contract for these clusterers:
-`lambdaforge.nn.distances.Distance`. Existing implementations
-are `EuclideanDistance`, `SquaredEuclideanDistance`, `ManhattanDistance`, `MinkowskiDistance`,
-`ChebyshevDistance`, `CosineDistance`, `AngularDistance` and `MahalanobisDistance`. Compatible known
-Euclidean objects use the native route. Other objects explicitly materialize an `[N, N]` matrix
-under `torch.no_grad`, validate its shape/finiteness/nonnegativity, detach/move it to CPU and pass
-`metric="precomputed"`. The default `max_pairwise_bytes=512 MiB` rejects dangerous allocations;
-advanced callers may choose another positive limit or `None` only after accepting O(N²) memory.
-
-`adjusted_rand_index` and `silhouette_score` normalize common backend metrics. `stability(X,
-candidates, reference=None)` runs only the explicitly supplied clusterers and returns reference
-scores, the complete pairwise ARI matrix, median, minimum and results. It contains no domain
-threshold. Feature scaling, missing-value policy, PCA and interpretation remain explicit project
-science.
-
-## 14. Reusable neural components
-
-Reusable PyTorch components are independent of Work/YAML: instantiate them in project Python and
-import from documented namespaces. `lambdaforge.nn.models` re-exports the public model catalog:
-
-| Family | Public choices |
-|---|---|
-| general/dense | `Model`, `MLP`, `CNN2D`, `ECMP`, `BatchedKNN` |
-| graph | `GCN`, `GAT`, `GATv2`, `GIN`, `GraphSAGE`, `PNA`, `RelationalGCN`, `GraphTransformer`, `EGNN`, `TensorFieldNetwork`, `GINE`, `NNConv`, `SchNet`, `GVPGNN`, `PaiNN`, `DimeNet`, `StructuralGraphTransformer`, public layers, `GraphReadout` |
-| sequence | `RNNModel`, `GRUModel`, `LSTMModel`, `TemporalConvNet`, Transformer encoder/decoder/seq2seq, `ConformerModel`, `StateSpaceAdapter` |
-| sets | `DeepSets`, `SetTransformer` |
-| tabular | `ResidualMLP`, `FTTransformer`, `TabNet`, `SAINT`, `AutoInt`, `DeepFM` |
-| vision | `ResNet2D`, `UNet2D`, `MobileNetV2`, `ConvNeXt2D`, `VisionTransformer2D`, `FeaturePyramidNetwork2D` and public blocks/backbone |
-| composition | `AutoEncoder`, `VariationalAutoEncoder`, `SiameseModel`, `MultiTaskModel`, `MixtureOfExperts`, `EnsembleModel` |
-| generative | `GaussianDiffusion`, `DiffusionSchedule`, `VectorQuantizedAutoEncoder` |
-| scientific/implicit | `NeuralODE`, `NeuralCDE`, `DeepONet`, `FourierNeuralOperator1D`, `SIREN` |
-| differentiable trees | `ObliviousDecisionTree`, `NODE`, `GradTree`, `GRANDE` |
-
-The adjacent public namespaces are `lambdaforge.nn.losses`, `activations`, `normalizations`,
-`pooling`, `distances`, `similarities`, `kernels`, `encodings`, `regularization` and `uncertainty`;
-classic reporting metrics are under `lambdaforge.metrics`. Concrete signatures and class docstrings
-are the parameter authority. For example:
-
-```python
-from lambdaforge.nn.models import GCN, MLP, ResNet2D
-from lambdaforge.nn.losses import CrossEntropyLoss
-```
-
-This audit deliberately adds no `GNN` catch-all, second MLP or model factory. The existing catalog
-already covers the common dense, graph, sequence, image, set and tabular baselines. A generic alias
-would hide scientifically material topology, aggregation, readout, equivariance and output-shape
-decisions while duplicating tested classes. Domain architectures remain ordinary project modules;
-reusable missing primitives should be added only with a precise tensor contract and conformance
-tests.
-
-### Sparse simplex activation: Entmax15
-
-`lambdaforge.nn.activations.Entmax15(dim=-1, force_float32=True)` implements alpha=1.5
-entmax, not softmax. Its sparse probabilities and constructor/state-dict contract are unchanged.
-The backward uses the analytic simplex Jacobian, with `s = sqrt(p)`:
-`grad_x = s * (grad_p - sum(s * grad_p) / sum(s))`, reducing over `dim`.
-It does not differentiate unused support-threshold candidates whose `sqrt(0)` derivative could
-otherwise create NaNs even for finite logits such as `[0, 0, -2, -2]`. Sparse zeros have zero
-sensitivity; no epsilon, probability smoothing, gradient clipping or `nan_to_num` is introduced.
-Higher derivatives are supported within fixed-support regions, not asserted at support transitions.
-
-Half/bfloat16 threshold/backward computation still uses float32 by default and restores the input
-dtype. Negative-infinity masked logits retain zero probability and sensitivity when the slice has
-valid unmasked logits. NaN/+inf or entirely masked slices are not repaired into fabricated evidence.
-Regression tests compare the unchanged forward and analytic gradients on CPU/CUDA, plus numerical
-first/second derivatives and a small synthetic optimizer step. Mathematical reference:
-[Peters, Niculae and Martins, 2019, Proposition 2](https://aclanthology.org/P19-1146/).
-
-Existing managed Jobs retain their pinned LF runtime. Deploy the corrected LF build through normal
-managed preparation before explicitly recovering failed Runs; changing a checkout does not patch
-an old remote environment, and already corrupted model/optimizer state is not repaired by this fix.
-
-<a id="graph-encoders"></a>
-
-### Generic edge, radial, directional and vector graph encoders
-
-The public graph catalog now includes the following independent building blocks and node encoders.
-Each class lives in its own module. Import from `lambdaforge.nn.models.graph` (also re-exported by
-`lambdaforge.nn.models` and `lambdaforge.nn`); no consumer project or dataset is imported.
-
-| Mechanism | Public API | Precise scope |
-|---|---|---|
-| Receiver/sender/edge MPNN | existing `ECMP` | Arbitrary scalar edge features and optional relation embedding; not a separate MLP per relation |
-| Edge-aware GIN | `GINE`, `GINELayer` | `MLP((1+epsilon)x + sum ReLU(x_sender + E(edge)))`; bias-free edge projection; optional learned epsilon |
-| Edge-conditioned matrix | `NNConv`, `NNConvLayer` | Full matrices or explicit `num_bases` restriction, sum/mean, optional root; zero-centered basis conditioner available |
-| Continuous radial filters | `SchNet`, `SchNetLayer` | Gaussian radial features, SiLU filter/update, explicit optional cutoff, scalar edge conditioning |
-| Persistent geometric channels | `GVP`, `GVPGNN`, `GVPGNNLayer`, `VectorDropout` | Scalar and polar-vector messages; channel-wise equivariant dropout; final invariant node readout |
-| Radial/vector interactions | `PaiNN`, `PaiNNLayer` | Sinusoidal radial filters, vector transport/direction messages and local invariant mixing |
-| Directional edge messages | `DimeNet`, `DimeNetInteraction`, `DimeNetPlusPlusInteraction` | Distinct bilinear and factorized interactions; Bessel/real spherical bases; typed directed triplets |
-| Structural global attention | `StructuralGraphTransformer`, `StructuralGraphTransformerLayer`, `GraphStructuralEncoding` | Graphormer-inspired degree/path biases, independent padded graphs, explicit edge bias; not the original whole-graph-token recipe |
-
-GCN, GraphSAGE, GIN, R-GCN, PNA, GATv2, the sparse GraphTransformer and fixed/moving-coordinate
-EGNN already exist and are not duplicated. These components enable experimental architecture
-composition; they do **not** implement a consumer's V9 campaign, scientific gates, relation-specific
-wrappers, chemical featurization, labels, losses, training protocol or fairness controls. `ECMP`'s
-relation embedding is not represented as identical to a per-relation message MLP. Separate relation
-branches can compose concrete layers using each relation's explicit edge subset; a pair present
-under two relations remains two incidences. No operator silently coalesces those incidences.
-
-**Tensor and geometry contract.** Sparse edges are `(2,E)` integer `source -> destination`; scalar
-nodes `(N,F)`, scalar edge attributes `(E,A)` with matching row order. Outputs preserve node order.
-`edge_geometry(coordinates[N,3], edges)` returns `(distances[E], directions[E,3])`, with unit
-directions pointing **from receiver to sender**. It rejects nonfinite/zero-length geometry and
-does not add neighbours, update coordinates or choose physical units. GVP accepts explicit polar
-edge vectors `(E,C_edge,3)`; its latent vectors have shape `(N,C_vector,3)`. PaiNN uses equal scalar
-and vector channel counts. `forward_with_vectors` exposes persistent states; ordinary `forward`
-returns scalar node embeddings. Norms/channel mixing preserve O(3) (including reflections), not
-scale equivariance or guaranteed chirality discrimination. Scalar node descriptors must themselves
-be invariant and edge vectors polar for this guarantee. Validation respects bf16/fp16 rounding;
-this does not promise bitwise rotation equivariance in reduced precision.
-
-```python
-from lambdaforge.nn.models.graph import GINE, NNConv, SchNet, GVPGNN, PaiNN, edge_geometry
-
-# x: (N,F), edges: (2,E), attributes: (E,A), coordinates: (N,3).
-F, A, D = x.shape[1], attributes.shape[1], 64
-distance, direction = edge_geometry(coordinates, edges)
-gine = GINE(F, D, A, hidden_channels=(64, 64))
-ecc = NNConv(F, D, A, num_bases=4, center_conditioner=True)
-radial = SchNet(F, D, edge_channels=A, radius=6.0, cutoff=6.0)
-vector = GVPGNN(F, D, edge_channels=A)
-painn = PaiNN(F, D, edge_channels=A, radius=6.0, cutoff=6.0)
-h_gine = gine(x, edges, attributes)
-h_ecc = ecc(x, edges, attributes)
-h_radial = radial(x, edges, distance, attributes)
-h_vector = vector(x, edges, direction[:, None, :], attributes)
-h_painn = painn(x, edges, distance, direction, attributes)
-```
-
-Distances are explicit inputs, never recomputed secretly inside radial/directional models.
-`GaussianRadialBasis`, `SineRadialBasis` and `CosineCutoff` are separately reusable. `radius` sets
-basis scale; a separate `cutoff` controls compact support. SchNet/PaiNN default `cutoff=None`
-preserves supplied long-distance relations instead of silently applying the spatial branch's
-radius to another relation. The caller owns any source gate: zero distance is not a universal
-"disable geometry" value (DimeNet requires positive lengths). Closing a descriptor source must
-close its derived basis route too; directions/angles are additional explicit geometric inputs.
-Closing a relation/global branch must suppress the whole contribution, not just an attention bias.
-
-**DimeNet / DimeNet++.** Install the explicit optional `lambdaforge[graph-directional]` extra if
-needed. SciPy is used only at basis construction for spherical Bessel root constants; no PyG,
-torch-scatter or SymPy runtime is required and no dependency is auto-installed. Forward bases and
-gradients are Torch operations. Validated dimensions: at most 64 radial and 8 spherical orders.
-The polynomial envelope and real m=0 harmonics are explicit; strictly positive edge distances
-avoid inventing angles for degenerate geometry. Generic node features replace atomic-number
-embeddings; SiLU residual blocks use normal Torch initialization and node-wise readouts, not
-pretrained molecular energies, forces or benchmark-equivalent training.
-
-```python
-from lambdaforge.nn.models.graph import DimeNet, GraphTriplets
-
-triplets = GraphTriplets.from_edges(edges, len(x), max_triplets=1_000_000)
-angles = triplets.angles(coordinates, edges)
-encoder = DimeNet(F, D, edge_channels=A, cutoff=6.0,
-                 interaction_type="factorized")  # DimeNet++ interaction equation
-h = encoder(x, edges, distance, triplets, angles, attributes)
-# interaction_type="bilinear" selects original DimeNet interactions.
-```
-
-Triplets are explicit `k->j->i`, excluding `k=i` and self-loops, retaining duplicate typed edges.
-No radius graph is generated. Offline construction is bounded by `max_triplets`; directional
-forward checks `max_triplet_bytes` before bases/interaction expansion. It bounds principal
-triplet tensors, not all retained autograd activations or optimizer memory. Full NNConv chunks
-bound temporary matrices; they likewise do not make total backward memory constant.
-
-**Global structural attention.** Inputs are `(B,N,F)`, path codes `(B,N,N)`, directed in/out degrees
-`(B,N)` and optional Boolean `valid_nodes[B,N]`. Code `0` means unreachable; hop length `d` uses
-`d+1`, including self code `1`; last path code saturates explicitly in preprocessing. Degrees
-exceeding the configured embedding codebook are rejected, not silently clipped. `edge_bias`, if
-provided, is finite `(B,H,N,N)` and must be permutation-equivariant. The framework does not select
-one index-dependent shortest path to populate attributes. `GraphStructuralEncoding.from_edges`
-uses directed BFS hop lengths, independent of path ties, with explicit O(N*(N+E)) CPU preprocessing
-and an O(N²) matrix byte limit. Attention never crosses batch elements; masked outputs are zero.
-Use disconnected unions for **sparse** models and separate batch elements for global models.
-
-```python
-from lambdaforge.nn.models.graph import GraphStructuralEncoding, StructuralGraphTransformer
-
-encoding = GraphStructuralEncoding.from_edges(edges, len(x), num_spatial_codes=32)
-global_encoder = StructuralGraphTransformer(F, D, num_heads=4, num_spatial_codes=32)
-h = global_encoder(x[None], encoding.spatial_indices[None],
-                   encoding.in_degree[None], encoding.out_degree[None])[0]
-```
-
-`max_attention_bytes` rejects unsafe dense score allocation before materialization; it is not a
-total training-memory forecast. Global attention genuinely changes communication reach; a sparse
-substitute is not silently called the same architecture. The structural stack adds degree/path
-conditioning at each block as an explicit generic variant. No original Graphormer molecular
-centrality/path-edge training recipe or arbitrary path selection is claimed.
-
-Runnable synthetic example: `python examples/graph_encoders.py [--directional]` (no Work/job or
-dataset mutation). CPU tests cover exact operator references, O(3) invariance/equivariance,
-permutation/multiplicity, empty/isolated graphs, finite backward and bf16 autocast, native state
-dict roundtrips, malformed geometry, memory guards and optional dependency boundaries. No WISDOM
-training, GPU performance, CUDA numerical conformance or empirical predictive improvement is
-implied by these tests.
-
-Primary formulation references: [GINEConv](https://pytorch-geometric.readthedocs.io/en/latest/generated/torch_geometric.nn.conv.GINEConv.html),
-[edge-conditioned filters](https://openaccess.thecvf.com/content_cvpr_2017/html/Simonovsky_Dynamic_Edge-Conditioned_Filters_CVPR_2017_paper.html),
-[SchNet](https://arxiv.org/abs/1706.08566), [GVP authors' reference](https://github.com/drorlab/gvp-pytorch),
-[PaiNN authors' implementation](https://schnetpack.readthedocs.io/en/latest/_modules/representation/painn.html),
-[DimeNet](https://arxiv.org/abs/2003.03123), [DimeNet++](https://arxiv.org/abs/2011.14115),
-[Graphormer](https://arxiv.org/abs/2106.05234). Generic adaptations are distinguished above from
-the original full application models; no original weights or source code are vendored.
-
-<a id="graph-operator-controls"></a>
-
-### Public message composition and geometric source controls
-
-These interfaces complete the generic composition boundary; consumers still own relation
-definitions, source/modulator values, chemical normalization and experimental policies.
-
-| Capability at audit | Existing / missing | Public resolution |
-|---|---|---|
-| GCN / GraphSAGE propagation | Operators existed; aligned scalar modulation missing | Optional `message_weights` in layers and stacks |
-| GIN / GINE relation composition | Equations existed; common-update split missing | `messages`, `aggregate`, `update` on existing layers |
-| Receiver/sender/edge MPNN | ECMP already exists; public stages missing | `project_inputs`, `messages`, `aggregate`, `update`, with explicit `layer_index` |
-| PNA statistics/scalers | Already present, including authored degree statistics | Expose pre-MLP, statistical aggregation, common post-MLP; no new PNA equation |
-| Gaussian/sinusoidal features/cutoffs | Primitives existed; complete source control missing | `distance_weights`, public `radial_inputs`, layer `forward_from_radial` |
-| Directed/mixed typed triplets | Already retained, no implicit coalescing | Add differentiable stage-wise `message_weights` to DimeNet and both interactions |
-| Directional basis support | Native basis existed, injection missing | `DimeNet.forward_from_basis` for explicit per-relation bases/supports |
-| Global structural attention | Already implemented, including independent batching | Keep architecture; clarify consumer dense-matrix policy and promoted-dtype score guard |
-
-#### Scalar message modulation is not weighted adjacency
-
-The unchanged constructors/state keys now accept these additional forward arguments:
-
-```python
-GCNLayer.forward(x, edge_index, message_weights=None)
-GraphSAGELayer.forward(x, edge_index, message_weights=None)
-GCN.forward(x, edge_index, message_weights=None)
-GraphSAGE.forward(x, edge_index, message_weights=None)
-```
-
-`message_weights` is finite floating `(E,)`, aligned with original incidences, possibly signed,
-never detached/clipped/normalized. GCN multiplies its original normalized message by `a_e`:
-`a_e * w_topological / sqrt(D_out(source)*D_in(destination))`. Degrees still use original
-incidences and the declared canonical self-loop weight. This **differs from weighted-adjacency
-GCN**, which would recompute degrees from weights; negative modulation never defines a degree.
-With `add_self_loops=True`, supplied loops and their modulators are removed and replaced by one
-canonical loop per node with modulation **one**. With it disabled, supplied loops are ordinary
-modulated incidences. No extra residual/root is invented; bias remains once after aggregation.
-GraphSAGE modulates neighbour messages before its reducer; Mean divides by incidence count,
-**not** the sum of weights. Its separate root is unaffected, and no loops are added. Explicit
-self-edges already in the input and `root_weight=True` are distinct caller-declared contributions.
-`None` and all-one modulation preserve original propagation. Duplicate edges keep their counts.
-
-```python
-# C is authored by the consumer; its centered scalar output may be signed.
-a = 1 + C(edge_attributes).squeeze(-1) - C(torch.zeros_like(edge_attributes)).squeeze(-1)
-h_gcn = gcn_layer(x, edges, message_weights=a)
-h_sage = sage_layer(x, edges, message_weights=a)
-```
-
-#### Compose messages, then apply one update
-
-Public layer signatures (all tensor widths are validated):
-
-```python
-GINLayer.messages(x, edge_index)                         # (E,F)
-GINELayer.messages(x, edge_index, edge_features=None)     # (E,F)
-GINLayer.aggregate(messages, edge_index, num_nodes)       # (N,F), sum
-GINELayer.aggregate(messages, edge_index, num_nodes)      # (N,F), sum
-GINLayer.update(x, aggregated)
-GINELayer.update(x, aggregated)
-ECMP.project_inputs(x)                                  # raw -> (N,H)
-ECMP.messages(h, edge_index, edge_attr=None, edge_type=None, *, layer_index=0)
-ECMP.aggregate(messages, edge_index, num_nodes)          # configured reducer
-ECMP.update(h, aggregated, *, layer_index=0)
-PNALayer.messages(x, edge_index, edge_features=None)      # (E,M)
-PNALayer.aggregate(messages, edge_index, num_nodes, *, degree_dtype=None)
-PNALayer.update(x, aggregated)
-```
-
-GIN/GINE update owns exactly `(1+epsilon)*x` and one MLP. GINE messages own the per-edge ReLU and
-bias-free attribute projection. ECMP messages keep existing `[sender,receiver,edge,relation]`
-ordering; its update owns the existing MLP, normalization, dropout and optional residual. PNA
-messages keep `[receiver,sender,edge]`; its aggregate uses original degrees and scaler-major,
-then aggregator-major concatenation. PNA update owns one root concatenation, post-MLP and dropout.
-For exact AMP decomposition, pass `degree_dtype=x.dtype`, as forward does; otherwise degrees use
-the message dtype. Authored average degree/log-degree statistics still come from training only.
-
-```python
-# Separate concrete operators may own different relation message parameters.
-ac = c.aggregate(c.messages(x, edges_c, attrs_c), edges_c, len(x))
-as_ = s.aggregate(s.messages(x, edges_s, attrs_s), edges_s, len(x))
-h = c.update(x, z_c * ac + z_s * as_)  # one shared GINE/PNA node update
-
-# ECMP inputs must first be projected; layer_index selects an existing stage.
-h0 = c_mpnn.project_inputs(x)
-ac = c_mpnn.aggregate(c_mpnn.messages(h0, edges_c, attrs_c), edges_c, len(x))
-as_ = s_mpnn.aggregate(s_mpnn.messages(h0, edges_s, attrs_s), edges_s, len(x))
-h = c_mpnn.update(h0, z_c * ac + z_s * as_)
-```
-
-Choose matching hidden/layout widths; for PNA also matching ordered aggregator/scaler layouts.
-Multiply the **whole relation aggregate** after reductions: scaling before min/max/std is not
-equivalent. Neither summing complete node encoders nor averaging their root terms implements this
-operation. Separate relation objects retain unused projection/update parameters if those stages
-are not called; capacity accounting/optimizers must distinguish executed parameters, not claim all
-registered parameters participate. Attribute zeroing is different: GINE still emits `ReLU(x_sender)`.
-A zero relation multiplier removes every contribution of that relation but leaves the shared root.
-To omit GIN/GINE's root term, explicitly fix `epsilon=-1`; PNA/ECMP can pass zero root states to
-`update` after computing messages from original states. ECMP `residual=False` alone removes the
-residual, **not** the root state inside its update MLP. Update biases may still yield a constant.
-
-#### Close derived distance routes without changing valid physical geometry
-
-```python
-SchNet.forward(x, edge_index, distances, edge_features=None, *, distance_weights=None)
-SchNetLayer.forward(x, edge_index, distances, edge_features=None, *, distance_weights=None)
-PaiNN.forward(x, edge_index, distances, directions, edge_features=None, *, distance_weights=None)
-PaiNN.forward_with_vectors(x, edge_index, distances, directions, edge_features=None, *, distance_weights=None)
-PaiNNLayer.forward(scalars, vectors, edge_index, distances, directions,
-                  edge_features=None, *, distance_weights=None)
-SchNetLayer.radial_inputs(distances, *, distance_weights=None)
-PaiNNLayer.radial_inputs(distances, *, distance_weights=None)
-SchNetLayer.forward_from_radial(x, edge_index, radial, support=None, edge_features=None)
-PaiNNLayer.forward_from_radial(scalars, vectors, edge_index, radial, directions,
-                              support=None, edge_features=None)
-```
-
-`distance_weights=g` is a finite differentiable scalar tensor or `(E,)`; no range clipping occurs.
-SchNet/PaiNN compute `radial = g*R(d)` and `support = (1-g)+g*cutoff(d)` (cutoff defaults to one
-when absent). At `g=0`, both radial and cutoff dependence on distance vanish exactly; valid lengths
-are still validated. Filter biases, other attributes and node-local/root operations remain.
-LF cannot infer which arbitrary attribute column also represents distance: the consumer must
-apply its source control to any such duplicate scalar input as well.
-PaiNN's separately supplied unit directions **remain active**: distance-source removal does not
-claim to remove all geometry. No invalid zero-distance sentinel is used.
-
-The public `forward_from_radial` layer boundary consumes `(E,R)` features and optional `(E,)`
-complete filter multipliers, with **no cutoff reapplied**. It allows native bases/supports from
-different relations to be concatenated before one interaction/node update, including a long-range
-relation outside another relation's spatial cutoff. `support=None` means identity. Multiplying
-support by a relation's scalar disables that edge's whole scalar/vector message, while node-local
-mixing and zero-message update biases remain. Precomputed callers own the provenance/geometry of
-their features; this boundary validates tensors, not a hidden geometric source it never receives.
-
-#### Directional source and typed-path weighting
-
-```python
-DimeNetBasis.forward(distances, angles, triplets, *, distance_weights=None)
-DimeNet.forward(x, edge_index, distances, triplets, angles, edge_features=None,
-                *, distance_weights=None, message_weights=None)
-DimeNet.forward_from_basis(x, edge_index, radial, spherical, triplets,
-                           edge_features=None, *, message_weights=None)
-DimeNetInteraction.forward(x, radial, spherical, triplets, *, message_weights=None)
-DimeNetPlusPlusInteraction.forward(x, radial, spherical, triplets, *, message_weights=None)
-```
-
-DimeNet uses a constant-**one** neutral radial representation: `rbf_g=(1-g)+g*rbf(d)` and
-`sbf_g=[(1-g_in)+g_in*Bessel_envelope(d_in)]*Y(angle)`. At `g=0` every radial/envelope/cutoff
-distance route is closed, while angles remain explicit and nontrivial. Constant zero would
-silently disable angle/message/readout processing through the bias-free radial filters. Biases,
-node features and angle information therefore remain; distance-source removal is not pruning.
-Original strictly positive finite distances are required even when closed.
-
-For typed relation weight `m_e` per directed incidence: initial edge states are multiplied by
-`m_e`; each triplet interaction carries **`m_in*m_out`**; each interaction's final edge state is
-multiplied by `m_out` (including its affine/residual branches); each edge-to-node readout message
-is multiplied by `m_e`. This prevents affine biases from resurrecting a closed edge or mixed path.
-No detach, threshold, index filtering, rebuilt topology or new neighbours occurs. Fractional/
-signed factors compound over stages/depth; they are not a one-time importance weight or probability.
-All-one weights reproduce the original computation. All-zero weights leave `root(x)` plus the
-legacy sum of zero-input node-readout constants, **not** information from closed relations.
-
-`forward_from_basis` takes native `(E,R)` radial and `(T,L*R)` spherical features. Build separate
-`DimeNetBasis` objects with authored relation supports, then select each edge's radial row and
-each triplet's **incoming-edge** spherical row. Mixed-type triplets remain in the original list;
-`message_weights` suppresses paths involving either closed relation. This avoids incorrectly
-applying one spatial cutoff to every relation. Memory/shape checks still apply before expansion.
-
-Executable minimal examples, including independent message operators and one update:
-`python examples/graph_operator_controls.py [--directional]`. No private module mutation or graph
-message equations are needed in consumer code. Framework constructors, default forwards and
-state_dict keys are preserved; ECMP now rejects invalid floating/Boolean topology and invalid
-relation IDs instead of truncating them. No historical checkpoint or scientific identity is
-rewritten by these runtime composition APIs.
-
-**Global policy boundary.** StructuralGraphTransformer remains dense with directed degrees, BFS
-hop codes and optional caller-supplied path/edge biases, not the original Graphormer path-edge
-recipe. Scores never cross independent batch elements; valid padding is masked. Score byte checks
-include dtype promotion by structural biases under autocast. They do **not** bound all concurrent
-attention tensors, backward/optimizer memory or caller-owned encodings. BFS checks its own path
-matrix, not every Python adjacency/queue object. A consumer prohibiting dense N×N matrices must
-explicitly revise that policy for a global experiment, or record it unsupported/infeasible. LF
-does not waive that rule, invent path-edge encodings or call a sparse fallback the same model.
+The optional `lambdaforge.integrations.lambdatrain.LambdaTrainWork` bridge executes a LambdaTrain procedure with managed data, telemetry, application checkpoints and the effective resource grant. The optional `lambdaforge.integrations.lambdamodels` bridge describes components, validates their configurations and reads or writes model artifacts. Declare the companion packages and required extras in the consumer project. Their public APIs own scientific signatures, schemas and algorithm behavior.
 
 ## 15. Architecture and extension boundaries
 
@@ -3265,7 +2594,7 @@ decision, not by an internal object that can stay in Python.
 
 Completed explicit-seed fixed sweeps can be deliberately enlarged using the original edited YAML:
 `lf studies extend JOB --config experiments/sweep.yaml --dry-run`, then the reviewed
-`--apply --plan-hash HASH`. The Console **Extend Study…** uses the same service. Only new cells
+`--apply --plan-hash HASH`. Only new cells
 execute, with immutable revisions and cumulative Runs/analysis/history under a Series ID.
 Local CPU and same-placement managed CPU/GPU contracts are supported. By default, changed or
 unverifiable code creates an explicitly reviewed new code/runtime revision: old evidence is kept,
@@ -3334,7 +2663,7 @@ removed on both success and failure paths, and no partial local folder is publis
 ZIP64/Deflate; local archive/extraction state lives below the selected output parent rather than
 system `/tmp`, and same-filesystem assembly safely reuses the owned extracted bytes.
 
-The HTML route requires `lambdaforge[analysis-report]`; JSON analysis and the console do not. The
+The HTML route requires `lambdaforge[analysis-report]`; JSON analysis is available in the base install. The
 report embeds its data and Plotly runtime and makes no network request. Run reports provide a
 searchable, collapsible metric catalogue, raw/normalized/snapshot/correlation/relationship views
 and selectable accessible heatmap palettes. Study reports provide tabbed Trial comparison,
@@ -3347,7 +2676,7 @@ generated file; regenerating creates a clean preference scope.
 
 To compare metrics against hyperparameters across an adaptive search or sweep:
 
-1. In the console open **Study → Analysis → Interactive HTML**, or generate a local report with
+1. Generate a local report with
    `lf results report EXECUTION --output study-report.html`.
 2. Open **Explore**. Expand **Advanced visualization options** to choose a plot type. For a scatter, line or bar chart, choose a parameter such as `hidden_dim`
    as **X axis** and a recorded metric such as `val_accuracy` as **Y axis**. The chart previews
@@ -3455,152 +2784,9 @@ normalization is opt-in. Saved views support notes and validated
 JSON import/export. [The full research guide](#guide-research-analysis) contains numbered instructions,
 YAML examples, algorithm limits, statistical caveats and legacy behavior.
 
-## 17. Research Console
+## 17. CLI and client integration
 
-Bare `lf` opens the Textual Research Console only when input/output are interactive. Otherwise it
-prints CLI help and exits. The only primary screens are Overview, Work, Studies, Clusters, Datasets
-and Results. Enter/right pushes the selected entity workspace; Esc/left pops one level; Home returns
-to the root; `?` explains scientific markers. This is a real navigation stack, not a generic JSON
-modal. The 0.13 `lf top`, `clusters setup` and `clusters modify` commands are removed; scripts retain
-every non-interactive command.
-
-Overview contains three independent panels for Clusters, ordinary Work and Studies. Its tables use
-short progress phrases, while the selection panel formats semantic facts rather than dumping JSON.
-Cluster selection accumulates a bounded live CPU/RAM/GPU history and reports both whole-cluster
-load and the personal LambdaForge share when observable; requested allocation stays distinct from
-measured use. Refresh reconstructs read models without changing the focused panel or exact entity.
-The centered loading state is used only until the first successful snapshot. Every later refresh
-keeps that snapshot on screen, reports its age in a compact footer and marks a transient failure as
-stale. The Work browser and bounded Work logs poll live with one in-flight request per view.
-Data loading follows the navigation hierarchy. Overview makes one inventory pass per direct
-provider, or reads only active-job status for schedulers without inventory, and returns compact Job
-and Study projections; it neither discovers remote Dataset manifests nor embeds
-candidate/Run indexes. Work and Studies collection screens use the same research-only snapshot and
-do not probe resources or Datasets. Opening a Study loads its bounded candidate/Run index. Analysis,
-the complete controller history and outer logs remain lazy per tab, and seed curves/artifacts/logs
-are read only for the selected Run. Machine clients follow the same progression: `overview --json`,
-then `show WORK`, then `show WORK --run KEY --json`.
-Direct inventory isolates per-Job malformed/missing/unsafe records. Healthy siblings remain
-observable, while the affected known Job retains an explicit degraded diagnostic and any saved
-terminal outcome. Error entries are not ownership evidence and cannot create Jobs or authorize
-recovery. Transport/root failures remain host-wide; observation never repairs persisted files.
-The same dashboard appears in the Clusters browser and cluster workspace. Terminal Studies remain
-Studies and retain their last telemetry-producing Attempt; a terminal `study: null` read model is
-valid and opens a degraded Study/log view while the service attempts one bounded telemetry reload.
-The sidebar Exit button and root `q` binding are explicit.
-
-Overview enters a Work, Study or cluster directly. The main scientific hierarchy is `Study → Trial
-→ Seed → Epoch`: Trials can be searched/sorted and distinguish selection/current/best evidence;
-Seeds distinguish latest/best/final objective and censored partial evidence; Curves draw at most
-four configured metrics per page (`n`/`p`), preserve all metrics in tables, and mark selected/best/
-latest epochs. Epoch detail shows every same-step scalar. Active Seed telemetry and isolated logs
-refresh without resetting a deliberately selected epoch or a user's log scroll position.
-Study and Seed workspaces show an explicit loading indicator during remote reads, then reveal their
-content atomically or report a retrieval failure; an empty table is therefore never used as a
-loading placeholder. Every previous breadcrumb segment is clickable and uses the same real screen
-stack as the Back button.
-
-Study Overview combines status, candidate/Run counts, current leader, compute time, objective
-history, Run-state distribution and leading parameters. Run-state bars have their exact counts
-printed below them; the chart never asks the user to estimate a small count from a large axis.
-Trial marks have a separate column, so
-winner/Pareto/censored symbols never cover the identifier. The HPO tab summarizes strategy,
-human-readable objective, evidence and scheduler. Its parameter table separates authored and
-observed domains, best supported region, importance and confidence. Opening a parameter shows its
-predictive response with uncertainty bounds, observed support and dispersion, plus persisted
-pairwise interaction diagnostics. Before a final Execution exists, the same panel consumes the
-bounded live HPO snapshot and labels observed response plus numeric/verbal confidence explicitly;
-it refreshes without waiting for Study completion. These are predictive associations, not causal
-effects. Terminal charts retain categorical labels and show exact point/bar values on click. They
-omit ambiguous uncertainty pseudo-lines; numeric uncertainty remains in the evidence table. An
-explicit **Interactive HTML** action uses optional Plotly for hoverable learning curves, genuine
-shaded uncertainty, interaction heatmaps and numeric 3D surfaces. Coverage is presented as cards,
-marginal bars and exact authored/observed support tables rather than raw JSON. Contextual `?` help
-defines objective, importance, reliability, confidence, joint gain, coverage and stop semantics.
-The full
-persisted controller sequence is an Action / Trial / Reason table; opening a row shows its complete
-stored thresholds and inputs.
-
-Study tabs also expose actual controller/scheduler/pruning/admission evidence, Resources, logs and
-Analysis. Analysis uses the persisted document and has
-Summary, Parameters, Interactions, Coverage, Seeds, Pareto and Findings views; it never fits a
-second controller model in a widget. Work owns Executions/Attempts/logs and links Studies. Cluster
-workspaces expose test/doctor/bootstrap, redacted credentials, GPU policy, resources and storage.
-The visible **Delete Study History…** control delegates to the same exact semantic Work deletion
-service as automation: it previews owned terminal state, confirms once, then removes it. Active
-Studies are refused until cancellation, and equal display names never broaden the target.
-Dataset Summary asynchronously reads exact split and per-split primary-target counts from the
-logical index. This does not recurse through large assets. Members automatically loads at most 200
-records when opened. Physical Stats and Integrity expose a centered explanation and explicit action
-in their own tabs because a tree walk or checksum verification may be expensive. The always-visible
-DatasetVersion delete control immediately reports preview/apply state, blocks repeat activation,
-previews all placements and then requires explicit confirmation.
-`registered_but_missing` is a convergent stale-registration cleanup: already-absent bytes are not
-treated as a filesystem failure, and the empty logical record is removed from controller and target
-registries. Results reuse the same analysis evidence and can recompute/export it.
-
-The console imports domain services directly; it never executes `lf` through a subprocess. Slow
-filesystem, analysis and provider operations run in daemon workers; refreshes for the same view do
-not overlap, so a slow remote probe cannot multiply SSH/provider calls. Hidden root browsers do not
-load until selected. **Run Work** offers a YAML-filtered directory tree and a bounded list composed
-from existing local Job history plus persistent MRU choices. Browse and recent selection both fill
-one path field without launching. The single Submit action validates, explains and only then
-submits to the captured visible cluster selection; its busy state disables repeat actions and
-reports the active phase. Validation transitions directly into enqueueing, and failure to render a
-complex bounded preview cannot suppress submission or its visible result. The MRU file contains only absolute local paths,
-display names and timestamps, filters missing files, and never copies authored YAML or data. An
-invalid YAML is kept in the launch dialog and shown once with source path, exact line/column,
-bounded excerpt and an actionable hint. Work display names are not identifiers: simultaneous
-local/remote executions use distinct `work_id` row keys, and cancel/delete passes that exact
-identity to the domain service. One
-shared provider factory reuses the console transport, and cluster
-operations are serialized; live resource probes pause during doctor/bootstrap. The cluster activity
-panel shows every bootstrap phase plus elapsed liveness, offers three preset heights and can be
-resized by dragging its separator. Its upper content is an independently scrollable viewport with
-a protected minimum height; an enlarged log therefore cannot hide actions, tabs or evidence beyond
-recovery. Applying bootstrap requires confirmation; mutation confirmations and the modal Work plan
-use bounded semantic sections instead of serialized JSON. Plan bootstrap stays read-only. A provider outage retains
-the last successful snapshot with a visible stale warning.
-The Add/Edit cluster modal is a complete editor for the durable `ClusterProfile`, not a reduced
-setup wizard. Guided tabs own transport/authentication references, execution backend, workspace/
-project/data identity, Python/environment/PyTorch policy, storage retention, SSH connection policy
-and `gpu_access`. Command access exposes its argv prefix and atomic claim/release pair; the text is
-parsed with `shlex` into argv and never executed through a shell. Advanced YAML round-trips
-`ssh_options`, the general command prefix, scheduler options, resource mapping, scheduler
-directives/commands and job-script policy. Guided fields take explicit precedence. The assembled
-mapping is passed through `ClusterProfile.from_mapping` before atomic persistence, while password
-values remain exclusively in the credential service.
-Destructive actions show the exact target, require confirmation and preserve the underlying
-preview/apply, exact-root and symlink-safe rules. Machine clients must consume CLI `--json`, not
-screen text. `Ctrl+P` lists only actions with real handlers; the auditable support table explicitly
-labels other routes CLI-only instead of claiming parity from a button/name. Plotly remains optional
-because terminal operation uses bounded persisted JSON.
-
-Resource history and learning curves are rendered by the declared native `textual-plot` widget,
-using automatic numeric ticks, Braille-resolution lines and interactive pan/zoom. Resource charts
-use a fixed five-minute window labelled `5m` through `now`; their colour key sits above the plots
-instead of covering data. Seed plots retain four-metric pages and overlay the selected epoch in red
-and the objective-best epoch in green. Changing page restores automatic bounds for the new metrics
-instead of retaining a prior metric's pan/zoom. LambdaForge owns only bounded samples and semantic
-series; it does not implement axes or
-rasterization. Every nested workspace has a visible **Back to …** control in addition to keyboard
-navigation. The sidebar visibly separates Action, Browse and Session controls. Cluster and Dataset details use
-compact cards and bounded semantic sections rather than unformatted provider/manifest JSON.
-Pruned Run/seed cells describe absent terminal evidence as `not final · pruned` and absent partial
-observations as `not observed`; `unavailable` remains reserved for actual retrieval/capability gaps.
-
-The seed **Interactive HTML** action turns those same exact persisted series into a responsive
-offline analysis dashboard. It starts with no more than four objective/validation metrics, while a
-searchable, grouped sidebar can opt into any recorded scalar. One selection drives raw curves,
-per-metric 0–1 trend normalization, latest-value/delta bars, pairwise Pearson correlation over
-shared epochs and a statistics view with latest/minimum/maximum/change/sample count. Normalization
-compares shape and never changes or ranks original values; correlation is explicitly descriptive.
-Best and selected epochs remain reference lines. The file embeds Plotly and all data, contacts no
-service and does not become another result store.
-
-The old `LiveJobMonitor` implementation is not a public interface. It remains temporarily as a
-regression oracle while advanced routes still classified `CLI-ONLY BY DESIGN` are migrated; it may
-be deleted only after equivalent service-backed flows and tests exist in Textual.
+Bare `lf` prints usage. Use bounded JSON views such as `lf overview --json`, `lf show WORK --json` and `lf show WORK --run KEY --json` to read provider and Work evidence. Python or graphical clients call `LambdaForgeAPI` or `LambdaForgeHTTPServer`. Use exact identities and the ordinary preview/apply contracts for operations that change state.
 
 ## 18. Project isolation
 
@@ -3664,7 +2850,7 @@ clusters:
     project_root: /scratch/user/protein-design
 ```
 
-The Research Console, `lf overview`, Work operations, Results and Dataset services all use the same
+`lf overview`, Work operations, Results and Dataset services all use the same
 project context. A selector from another project is absent rather than actionable. This prevents a
 same-name Work in two projects from becoming the same control-plane object; exact IDs remain the
 identity within each project.
@@ -3722,101 +2908,7 @@ retain last-good facts and their real ages; an audited recovery resolves origin 
 after fresh scientific progress, never merely on acceptance.
 Loading reused completed Runs is a baseline, not new recovery progress. Use `lf jobs recovery JOB
 --json [--offset N --limit N]` or Study → **Recovery history** for paged saved native events, linked
-Jobs and rejected requests even offline. Console validation records an operational inspection;
-CLI dry-run remains entirely read-only. A persistent failure dialog retains the request/phase and
-links logs, history and the same plan, without repeated polling notifications.
-
-## 20. Fused Gromov–Wasserstein distance (FGW)
-
-FGW compares **two complete weighted attributed objects**, not individual nodes and not clusters.
-Install the optional solver explicitly: `python -m pip install 'lambdaforge[optimal-transport]'`.
-Ordinary LambdaForge imports do not load or install POT, SciPy, sklearn or Torch for this API.
-The implementation delegates conditional gradient and line search to Python Optimal Transport
-(POT), rather than maintaining a second numerical optimizer.
-
-### Inputs and quick start
-
-`lambdaforge.distances.StructuredMeasure(structure, features=None, weights=None)` represents one
-object. `structure` is a finite, symmetric, nonnegative N×N intrinsic dissimilarity matrix with
-zero diagonal. Triangle inequalities are not checked. It may describe Euclidean point geometry,
-graph shortest paths or another explicitly chosen undirected relationship. Disconnected infinities
-must be handled scientifically by the caller, not silently replaced by large constants.
-
-Relative weights must be finite, nonnegative and have positive total mass. They are normalized
-to probabilities; `total_mass` retains their original sum. This is **balanced probability OT**,
-not a comparison of absolute masses. Zero-weight points are permitted. Objects may contain
-different numbers of points and their geometry may have different coordinate dimensions.
-
-```python
-from lambdaforge.distances import FusedGromovWassersteinDistance, StructuredMeasure
-
-a = StructuredMeasure.from_points(
-    [[0, 0], [1, 0]], features=[[0, 1], [1, 0]], weights=[1, 3],
-)
-b = StructuredMeasure.from_points(
-    [[0], [1.5], [3]], features=[[0, 1], [0.5, 0.5], [1, 0]], weights=[1, 1, 2],
-)
-solver = FusedGromovWassersteinDistance(alpha=0.5)
-result = solver.solve(a, b)
-value = solver(a, b)  # Scalar only; solve() additionally exposes diagnostics.
-```
-
-`from_points` constructs intrinsic SciPy distances (Euclidean by default); coordinates are **not**
-implicitly copied into features. Supply features explicitly. Each feature is a numeric vector
-in a shared feature space, or an arbitrary project-defined object using a custom metric below.
-The executable [FGW example](../examples/fgw.py) also checks transport marginals.
-
-### Arbitrary features, precomputed costs and geometry
-
-For structured attributes, pass a scalar distance function through
-`FusedGromovWassersteinDistance(feature_metric=lambda a, b: ...)`. The function receives one
-source and one target feature, which may be dictionaries, sequences or domain objects. LambdaForge
-does not interpret proteins, graphs inside attributes or application-specific scientific meaning.
-Alternatively, `solver.solve(a, b, feature_distances=D)` accepts a finite nonnegative N×M matrix.
-These are **unsquared distances**, squared exactly once for q=2. SciPy metric names use the same
-contract; `sqeuclidean` would therefore produce fourth powers and is usually inappropriate.
-For structure-only comparison (`alpha=1`), features are optional. `alpha=0` is feature-only OT.
-Numeric features must be finite N×F/M×F with the same F. No automatic scaling or imputation occurs.
-
-### Objective, coupling and interpretation
-
-The implemented q=2 objective is:
-
-```text
-min_T (1-alpha) Σ_ij d_feature(i,j)² T_ij
-    + alpha Σ_ijkl (C_source(i,k)-C_target(j,l))² T_ij T_kl
-subject to T >= 0, T 1 = source.weights, Tᵀ 1 = target.weights.
-```
-
-`FGWResult.value` is this **unrooted** objective; `feature_cost` and `structure_cost` are its
-unweighted components, and `transport` is the N×M node coupling, not cluster labels. `alpha` is
-between zero and one. Relative units directly change the balance: any normalization belongs
-explicitly in the project. `iterations`, `objective_history`, `marginal_error`, `converged` and
-`backend` make numerical status inspectable. Backend transport failure or invalid marginals raise
-an error; reaching `max_iter` may return `converged=False`, never a false optimality certificate.
-Inspect this flag rather than treating every numerical value as a converged result.
-
-This dense NumPy/CPU computation is non-differentiable. It is not a neural pointwise
-`lambdaforge.nn.distances.Distance`, a clustering strategy, an unbalanced solver or a barycenter API.
-For intermediate alpha the problem is non-convex: local convergence does **not** certify the
-global minimum or a mathematical metric for arbitrary dissimilarities. Different starts can
-yield different local minima. An explicit feasible N×M `initial_coupling` permits warm starts;
-the default follows POT's deterministic product coupling (self-comparison uses a diagonal coupling).
-
-### Resource bounds and multiple objects
-
-`StructuredMeasure.from_points(..., max_structure_bytes=256*1024**2)` checks dense N² storage
-before construction. `FusedGromovWassersteinDistance(max_memory_bytes=512*1024**2)` bounds a
-conservative workspace estimate before cross-distance allocation, not the third-party process's
-hard memory ceiling. Structural loss is contracted without an N×M×N×M tensor. Large objects still
-require project-side scientifically justified reduction; no hidden subsampling changes evidence.
-`solver.pairwise(objects)` returns an object×object discrepancy matrix. Both directions are solved
-independently by default because local minima can differ; `symmetric=True` explicitly assumes
-symmetric feature distances and mirrors the upper triangle. It does not execute clustering.
-
-Reference: [Vayer et al., ICML 2019](https://proceedings.mlr.press/v97/titouan19a.html),
-[POT FGW API](https://pythonot.github.io/gen_modules/ot.gromov.html).
-
+Jobs and rejected requests even offline.
 
 <a id="guide-work-results"></a>
 
@@ -3833,18 +2925,7 @@ invent an objective or aggregate different Attempts as if they were one observat
 
 ### Inspect and report
 
-Open a Work in the Research Console and select **Results**. The Run/Attempt selector keeps failures,
-retries and their evidence separate. Overview, Metrics, Outputs, Visualizations, Products, Logs, Resources and
-Provenance load only the selected panel. Root Results lists use compact indexes; they do not fetch
-scalar history, models or project HTML. Opening Metrics reads bounded curves of the selected Attempt;
-opening Outputs reads descriptors, structured values and checkpoint names, not model bytes. Checkpoints
-are explicitly labelled as current shared logical Run state, not archived snapshots of an old Attempt. Missing
-retained files are shown as such. An in-progress Job needs its persisted Execution attestation before
-deep evidence is available; Job logs and controls remain available during preparation.
-
-Provenance includes a selectable table of exact historical-result/product inputs. Enter opens the
-recorded source when available in the local catalog, never another execution with the same name.
-A missing source gives an explicit export/import instruction rather than launching its producer.
+Inspect an Execution by ID and select the Run and Attempt. Listings read compact metadata. Curves and output descriptors are fetched on demand. Provenance records the exact historical inputs and their source IDs.
 
 ```bash
 lf results list --json
@@ -3889,9 +2970,7 @@ export/import integrity and retained-inference-only regeneration.
 ### Choose an exact historical dependency
 
 Human names are selectors, never identities. Repeating a name is allowed. One match resolves directly;
-multiple matches require an exact Execution ID. The Console shows deterministic local `#n` labels with
-the original identity. These labels are not portable scientific selectors. Imports retain their original
-Execution and origin; they never become executable Jobs.
+multiple matches require an exact Execution ID.
 
 ```bash
 lf results reference previous-work --json
@@ -3901,11 +2980,7 @@ lf results reference EXECUTION --product selected-models --artifact model-1 --js
 ```
 
 These metadata-only commands return a typed YAML/JSON marker with exact IDs fixed internally. A later
-same-name execution cannot change that marker. In **Run Work**, enter the consumer parameter name and
-choose **Choose historical input…**. Select an exact catalog row, then **Use exact reference**.
-The picker also exposes exact Run/Attempt selection and registered product-artifact selection.
-Submit validates, explains and prepares the bound configuration without editing the authored YAML. The same
-operation is available through `lf run CONFIG --input-ref 'PARAMETER=JSON_MARKER'`. Launch bindings apply
+same-name execution cannot change that marker. Use `lf run CONFIG --input-ref 'PARAMETER=JSON_MARKER'`. Launch bindings apply
 to a single Work/Study, not a composed or Fleet configuration; those declare typed inputs in their YAML.
 An input changed between selection and preparation fails explicitly rather than selecting another source.
 
@@ -3939,7 +3014,7 @@ lf explain consumer.yaml --on CLUSTER
 lf run consumer.yaml --on CLUSTER --dry-run
 ```
 
-These commands and the Run Work dialog show the pinned identity, selected artifacts and their
+These commands show the pinned identity, selected artifacts and their
 placement without transferring files. They check metadata and accessibility; they do not read
 each artifact to verify its checksum.
 
@@ -4057,17 +3132,7 @@ lf results materialize EXECUTION --on cluster
 lf results materialize EXECUTION --on cluster --apply
 ```
 
-Console product/result explorers provide **Materialize…**, destination selection, preview and explicit
-confirmation. Preview reads source metadata only. Apply uses a compressed ZIP64 package and native
-safe extraction/import, verifies original content/evidence identity and reuses an exact existing copy.
-No producer is launched. Dependencies must already be available on every supported target, including
-Fleet members. Fleet preparation includes pinned historical dependencies in its native input stratum;
-each member rechecks them before executing its concrete Runs. Existing distributed dataset/continuation
-gates remain unchanged. Preparation/worker checks fail closed if absent. A remote-only source should first be
-explicitly exported/imported into the controller catalog; this operation is not an implicit inter-cluster
-orchestration service. Destination Python must provide the current LambdaForge runtime and sufficient
-staging/durable space. Source scratch is project-owned, not the system temporary partition. SSH credentials,
-reachability and site permissions remain external requirements.
+Use the CLI materialization commands to preview the exact source, destination and checksum before applying.
 
 See [the executable example](../examples/work_results/README.md) for Study → selected ModelSet →
 independent visualization Work → custom HTML → export/import, without repeating training.
@@ -4077,19 +3142,17 @@ independent visualization Work → custom HTML → export/import, without repeat
 ### Evidence across fixed Study extensions
 
 An opt-in Study series references exact native Execution/Run/Attempt records across immutable
-design revisions; it never clones old results into a delta. `studies show/analyze/report` and the
-Console series workspace provide cumulative evidence with exploratory post-hoc interpretation.
+design revisions; it never clones old results into a delta. `studies show/analyze/report` provide cumulative evidence with exploratory post-hoc interpretation.
 Native Job/result deletion and GC protect these references. A series export contains independent
 native Execution packages plus cumulative JSON/HTML and its journal; individual package imports
 remain read-only evidence, not executable series adoption. See [Study extensions](#guide-study-extensions).
-
 
 <a id="guide-products"></a>
 
 ## 22. Durable scientific products: implemented foundation
 
 Ordinary Work output promotion, exact historical source references, ResultInput versus ProductInput,
-Console selection and compressed explicit materialization are described in [Work results](#guide-work-results).
+Inspection and compressed explicit materialization are described in [Work results](#guide-work-results).
 
 [Español](MANUAL.es.md#guide-products)
 
@@ -4097,7 +3160,7 @@ This is the working **product model/catalog/transport and explicit Work-input la
 completed Study orchestration system. Native Study decisions, local model selection, typed Work
 dependencies and actual consumer records are available. A single native Study may declare automatic
 post-Study decision/model publication. Native single-host Study export/import includes published
-products. The Console includes a metadata/audit browser and confirmed Study import.
+products.
 Dependency waiting/replanning and complete Fleet export remain pending.
 See the [reform ledger](ai/IMPLEMENTATION.md#history-architectural-reform). Existing Work execution/recovery and exact Dataset
 publication remain unchanged.
@@ -4432,14 +3495,7 @@ Analysis without refitting. No application imports, computation, checkpoint cont
 HTML opening occur. Imported configuration cannot become native recovery state. An imported
 archive's `portable/` directory is already the reusable package; it needs no new producer export.
 
-In the Research Console, **Studies → Import Study…** (also accessible from Products and Ctrl+P)
-selects a package directory, verifies it in a worker, previews its exact identity and asks for
-confirmation. Registration adds a labelled read-only snapshot to Studies/Overview in the current
-project. Trials/seeds use local hierarchical projections and the shared selected-Run dashboard;
-retained metrics/logs/artifacts are read locally, not from the original cluster. Captured running
-snapshots are not live controllers. Cancel, retry, history deletion and producer export controls
-are hidden; imported archive deletion remains an explicit Results operation. HTMLs included in the
-package remain accessible in its `portable/reports/` directory.
+`lf import PACKAGE --json` verifies identity. Repeat with `--apply` to register the read-only snapshot.
 
 The native aggregate `execution/result.json` may exceed 64 MiB in a large valid Study. Import first
 verifies its exact declared size and SHA-256 along with every file, then strictly parses/validates
@@ -4459,7 +3515,6 @@ Archive registration commits atomically before independently locked product bind
 product transaction failure leaves the verified archive available: retry the same import to finish
 binding. This is not a cross-store distributed transaction. Deleting imported Study evidence preserves
 its independently promoted products.
-
 
 <a id="guide-conditional-studies"></a>
 
@@ -4587,16 +3642,13 @@ The generic acceptance fixture in `tests/work/test_conditional_membership.py` ha
 conditional design equals the intended union of independently described branches, without
 importing or modifying any consumer project.
 
-
 <a id="guide-study-extensions"></a>
 
 ## 24. Incremental fixed Study extensions
 
 [Español](MANUAL.es.md#guide-study-extensions)
 
-Edit the **original YAML**, then choose **Extend Study… → Review changes → Extend Study**.
-The dialog lists retained Runs and new cells, target, revision and counts. Confirmation submits
-only the delta and opens the cumulative Study series. No second user-authored YAML is needed.
+Edit the original YAML, then preview `lf studies extend JOB --config PATH --dry-run`. Review the retained Runs, target and new cells before applying the plan hash.
 
 The origin must be an owned, successful **fixed sweep with explicit seeds**, including a
 conditional sweep. Grow its candidate set **or** append seeds. For a rectangular design without
@@ -4716,8 +3768,7 @@ The default `--code-policy revisioned` no longer requires a clean original repos
 code identity or a clean same-HEAD/YAML-only proof permits compatible cumulative inference as before.
 Otherwise the reviewed plan explicitly proposes **current code in a new code/runtime revision**.
 Dirty origins, changed source, documentation, dependencies or HEAD do not by themselves prevent
-adding new cells. The Console shows this warning and changes its confirmation to **Extend · current
-code**. Approval of that exact plan authorizes its new revision, never asserts code equivalence.
+adding new cells.
 
 Each old Run retains its exact code/Execution/Run/Attempt identity. New Runs obtain their own native
 scientific identities through the ordinary deployment pipeline; they are not labelled as if the
@@ -4773,9 +3824,9 @@ local GPU extensions, migration, Fleet, adaptive HPO, automatic sequential repli
 structured dimensions and composed Works remain outside this contract.
 They are never silently replayed as a full experiment or single-host substitute.
 
-<a id="guide-study-extensions-cumulative-analysis-and-console"></a>
+<a id="guide-study-extensions-cumulative-analysis"></a>
 
-### Cumulative analysis and Console
+### Cumulative analysis
 
 The research catalogue groups opt-in revisions under one series. Its workspace shows cumulative
 Runs/metrics/plots, revision and native Job links, and history. Linked Jobs retain normal logs,
@@ -4814,10 +3865,10 @@ revisions are serialized while different series dispatch independently. No-op wr
 A Job ID is committed before handoff. A proven crash before native Job/request/provider creation
 can reconcile to **that same ID**. Existing preparation is never blindly relaunched; missing or
 corrupt authority fails closed. Refresh seals exact native completion, not scheduler success
-alone. The Console refreshes the selected series. Successive preview can read an unsealed
+alone. Successive preview can read an unsealed
 successful Job without writing; apply reconciles that operational completion.
 
-For a failed delta, open its Job and use **Resume Study…**, or `lf retry JOB --dry-run` followed
+For a failed delta, use `lf retry JOB --dry-run` followed
 by native explicit retry. Only the delta's original Execution recovers. Series refresh follows
 exact retry lineage, retains cost/history and counts each cell once. Epoch-level checkpoint
 continuation still requires explicit consumer Work support; extension is neither retry nor rerun.
@@ -4844,7 +3895,6 @@ native retry and cumulative analysis. A loopback provider test creates an isolat
 interpreter without installing dependencies, reads host-side evidence and executes only the
 delta through the native entrypoint/process isolation. GPU contracts use synthetic metadata.
 These are not claims of live SSH/SLURM/GPU or WISDOM acceptance.
-
 
 <a id="guide-dataset-reconstruction"></a>
 
@@ -4896,19 +3946,7 @@ lf datasets replicate corpus@7 --source gpu12 --destination gpu16 --route direct
 lf datasets replicate corpus@7 --source gpu12 --destination gpu16 --route relay --apply
 ```
 
-In bare `lf`, open **Datasets → DatasetVersion → Replicate…**, choose endpoints, review the native
-preview and confirm. The route selector offers **Direct only · no laptop required** (default for a
-remote source), Automatic and explicit Relay. Direct only blocks when neither SSH direction works;
-a readable error explains the host-key/authentication/tool failure instead of offering an implicit
-local copy. The execution host is derived from the actual route, not a freely editable label:
-source for direct push, destination for direct pull, controller for relay. Existing relay Jobs keep
-their original route; selecting Direct only does not migrate or cancel a transfer already submitted.
-The Console stays responsive; inline phases/elapsed time and compressed byte
-counts show progress. **Transfers** retains Job ID, endpoints, state, phase, compressed bytes,
-execution host and selected logs across Console sessions. Closing a Dataset panel or LF does not
-cancel an acknowledged transfer. Locations updates
-after registration. The target needs `storage.dataset_root` and a usable LambdaForge runtime
-(existing or bootstrapped); no scientific Work or GPU claim runs. Effective roots remain project-scoped.
+The route selects the execution host. Push runs on the source, pull runs on the destination and relay runs on the controller. Check the acknowledged Job with `lf datasets transfer-status JOB_ID`. A later plan cannot change the route of an active Job.
 
 `--route auto` first probes source-to-destination SSH push, then destination-initiated SSH pull.
 The bounded, read-only checks verify authentication, trusted host keys, the required interpreter
@@ -4963,15 +4001,11 @@ recovered after a process/host crash. Generic Job retry therefore refuses creden
 repeat `datasets replicate --ask-password` with preview/apply to supply a fresh credential. Native
 active-transfer duplicate guards and exact destination verification still apply.
 
-For a Direct-only preview blocked by host trust, the Console offers a separate fingerprint modal.
-It shows initiating cluster, peer address/port, SHA256 fingerprints and the remote trust-file path.
-Verify the offered fingerprints with an administrator/another trusted channel, then confirm or cancel.
-`ssh-keyscan` observations are not authenticated; see the [OpenSSH security warning](https://man.openbsd.org/ssh-keyscan).
+If strict host-key checking blocks a preview, use `lf datasets trust-ssh` to inspect offered fingerprints. Verify them through a trusted channel. `ssh-keyscan` observations are not authenticated; see the [OpenSSH security warning](https://man.openbsd.org/ssh-keyscan).
 Confirmation re-scans/pins all offered fingerprints and adds only previously unknown keys to the
 initiator's effective user known_hosts file, using hashed host labels, locking and atomic replacement
 that preserves original entries/permissions. Existing different/revoked/certified keys are never
-overwritten. The Console then repeats the ordinary preview; **copy submission needs its own
-confirmation**. Cancel changes neither trust nor datasets. Trust alone grants no login permission.
+overwritten. Repeat the ordinary copy preview before approving the transfer.
 
 The same native operation is scriptable, independently of any dataset:
 
@@ -4999,9 +4033,9 @@ metadata when you reconnect; conflicting controller identities require explicit 
 If neither direct direction is usable, auto **proposes**, but never silently starts, a relay Job.
 CLI interactive apply asks for consent after displaying the data path, diagnostic, original dataset
 size and controller dependency. Noninteractive/JSON callers must explicitly select `--route relay`;
-Console requires the same warning/confirmation. Original bytes are not a compressed transfer total.
+ Original bytes are not a compressed transfer total.
 The approved direction is pinned; a changed route before dispatch requires another review, never a
-silent relay fallback. A relay Job runs on the controller PC. Closing the Console
+silent relay fallback. A relay Job runs on the controller PC. Closing the terminal
 is safe, but shutting down/suspending the PC or losing its network can interrupt the relay. The
 preview reports this dependency (`requires_controller_online` means the host, not the UI).
 Detached relay authentication requires OpenSSH or a saved credential reference, never a password
@@ -5217,9 +4251,9 @@ internals. This repeats only inventory verification/publication, not geometry or
 
 ### Conflicting local and remote registries
 
-`lf datasets list --all` and the Console Datasets screen discover every configured cluster's small
+`lf datasets list --all` discovers every configured cluster's small
 registry. Equal name/version/content merges locations; distinct content stays in separate visible
-rows, marked **CONFLICT** in the Console. Listing never changes indexes and incomplete discovery is
+rows. Listing never changes indexes and incomplete discovery is
 visible. Member reads and whole-version deletion never guess an identity in a conflict.
 **Datasets → exact identity row → Manage copies…** remains enabled: choose a target and
 **Keep as project reference**, **Remove registration · keep files**, or **Delete managed copy**.
@@ -5293,7 +4327,7 @@ Unresolved, scientifically different or corrupt comparisons cannot be certified.
 copies still need an explicit scientific declaration for a scientific certificate. Historical
 manifests need the same explicit content-bound `scientific_contracts` assertions as `compare`.
 Reports above the catalog's 512 KiB metadata bound fail explicitly; no evidence is truncated.
-`lf products show/provenance/export/import` and Console Products inspect/transport these records.
+`lf products show/provenance/export/import` inspect/transport these records.
 The recorded verifier is never executed on load/import.
 
 Certificates are trusted project assertions, not cryptographic authenticity or transitive equality.
@@ -5319,7 +4353,6 @@ and uses justified variable-specific tolerances and spectral invariants. Compare
 save the report, and publish a new version if bytes differ. Do not modify historical registered NPZs
 in place, reuse a conflicting `@6`, or infer a universal tolerance from this one protein.
 
-
 <a id="guide-storage"></a>
 
 ## 26. Storage admission and safe cleanup
@@ -5339,38 +4372,7 @@ lf clean --on CLUSTER              # preview; no deletion
 lf clean --on CLUSTER --apply      # recheck and collect safe candidates
 ```
 
-In the Research Console, open **Clusters → your cluster → Clear storage…**. The operation
-previews reclaimable categories and protected references, requires confirmation, runs outside
-the UI loop and reports pending/success/failure in the activity panel. **Clear output** only
-clears the visible terminal text. **Clear storage…** compacts eligible files within terminal Job
-directories (for example, some redundant artifacts and expired successful checkpoints) and
-collects eligible cache; it never removes entire Job workspaces or history. Active or unresolved
-owners, recovery data and unreplaced scientific results can still account for substantial usage.
-
-To remove old Job directories, open **Work** or **Studies** and filter by cluster if needed.
-In the table, click the checkbox or press **Space** to mark a row; use **Shift+click** or
-**Shift+Up/Down** to mark a range. **Delete selected…** reviews the marked rows;
-**Delete all…** previews all eligible rows in the current filtered view, never hidden entries.
-The preview lists available bytes by Work and individual blockers. **Delete reviewed** removes only
-the successfully reviewed histories and verified terminal workspaces, rechecking scope and ownership.
-Active Jobs and referenced recovery history are not force-deleted. `UNKNOWN` entries can lose
-their local history only; their unverified workspace remains. Imported snapshots and Study Series
-are not part of this selection. After deleting old history, run **Clear storage…** again to preview
-newly unreferenced cache. Nothing forces removal of every cache entry. Export evidence you still
-need before deleting it. Native `lf delete` and `lf jobs clear` remain available from the CLI.
-
-**Datasets** has the same controls for physical copies. Select a location before deleting.
-The preview fixes the exact `NAME@VERSION`, content ID, location and path for each copy, including
-conflicting identities; replicas at other locations are untouched. If a registered copy is
-already missing, the preview reports registration removal only (no disk space reclaimed).
-
-Explicit storage inspection inventories owned directories. Normal resource probes use filesystem
-capacity and small lease records, not recursive scans, checkpoints or dataset assets. Reports
-separate category sizes from physical filesystems; apparent bytes are not physical free space.
-`reconcile` compares deep measurements with `state/storage-ledger.json`, reports size/file-count
-drift and can atomically update that versioned ledger. It never removes files or changes scientific
-records. Overlapping categories are not additive. The ledger does not replace physical free-space
-checks or existing references; a corrupt ledger is reported rather than silently overwritten.
+`lf clean --on CLUSTER` previews candidates and protected references. Apply rechecks ownership and eligibility. Use `lf delete WORK --on CLUSTER` to preview terminal Work deletion.
 
 <a id="guide-storage-admission"></a>
 
@@ -5429,7 +4431,7 @@ storage:
 
 The larger absolute/percentage floor wins. Default free-space safety is 5%; default successful
 checkpoint grace is two days. Project scoping changes operational roots, not the host-wide lease
-root. The console profile editor exposes these fields as well as native `clusters set/unset`.
+root. Use `lf clusters set/unset` to edit the profile.
 
 Pressure is reported as NORMAL, SOFT_PRESSURE, HARD_PRESSURE or CRITICAL using physical free
 space, safety, leases and inode exhaustion. Reservations are cooperative, not protection against
@@ -5524,6 +4526,14 @@ the same atomic GC handshake and bounded heartbeat, including reuse verification
 environment prefixes are preserved rather than replaced underneath referenced Jobs. Explicit
 `lf storage reconcile` provides a diagnostic measurement ledger, not a complete per-write allocation
 ledger. Do not treat cleanup as protection against every ENOSPC during preparation.
+
+Preparation evaluates PEP 508 markers with the selected target interpreter's values. It
+checks project dependencies, `requirements.txt` and available version metadata, including
+the configured wheelhouse. It skips inaccessible candidate directories and names any
+required metadata it cannot resolve. Supply matching metadata or explicitly set
+`pytorch = true` or `pytorch = false` under `[tool.lambdaforge]`. If the selected interpreter
+or exact native solve is pending, the bootstrap plan defers the backend decision. A GPU request alone
+does not activate PyTorch preparation.
 
 <a id="guide-storage-environment-layers"></a>
 
@@ -5658,13 +4668,7 @@ preparation-only plan is not a claim that the next real preparation has already 
 
 Repair preview additionally reports a clearly labelled hypothetical environment-cleanup plan after
 the selected repairs. That preview **cannot** authorize deletion. After approved repair, run `lf clean`
-again for current candidates before applying. The Console exposes **Clusters → Storage → Repair
-references…**, with exact selection, preview and separate confirmation; **Clear storage…** uses the
-same domain service. A zero-candidate preview explains the blocker instead of offering a fake cleanup.
-Frequent Console refreshes use cached measurement metadata and live filesystem capacity, not a deep
-environment walk. Use explicit clean/reconcile for deep measurements. Remote operational collectors
-use the controller's current code without rewriting immutable scientific worker environments.
-
+again for current candidates before applying.
 
 <a id="guide-managed-reports"></a>
 
@@ -5733,12 +4737,7 @@ An exception raised by consumer code *before* finalization remains a normal cons
 
 ### Native remote and offline viewing
 
-The Console's **Open HTML report** starts LF's read-only loopback viewer automatically for
-managed bundles. Lists/HPO scheduling/heartbeat never download asset bytes. Opening the report
-reads entry HTML and manifest; choosing an asset retrieves only that asset through native
-provider transport, gzip-compressed and verified. No application HTTP server, CUDA launch or
-training process is started. Remote reads have cancellation/deadlines and one disposable spool
-per selected asset beside the generated report, not on the system `/tmp` volume.
+Use the local report viewer for managed bundles. The viewer remains scoped to the report's declared assets.
 
 For a generated or exported report:
 
@@ -5774,7 +4773,6 @@ Large payload browser validation is covered with a 70 MiB selected asset and a c
 206 consumer records. Scientific provenance and selection reasons remain project-authored;
 native tabs do not imply those choices were made or endorsed by HPO.
 
-
 <a id="guide-research-analysis"></a>
 
 ## 28. Study research workspace
@@ -5794,7 +4792,7 @@ lf results report EXECUTION --output research.html
 ```
 
 Install `lambdaforge[analysis-report]` for HTML; numerical analysis needs no Plotly. Remote Studies
-can be exported through `lf export STUDY --output ./exports` or the console's Export action. The
+can be exported through `lf export STUDY --output ./exports`. The
 report is an offline snapshot, not a live connection to the cluster. Regenerate to include new Runs.
 
 **Overview** is the first tab and the default on a newly generated report. It shows candidate
@@ -6244,7 +5242,6 @@ The [conditional Study guide](#guide-conditional-studies) includes grammar and p
 
 Verification is local/synthetic. No consumer project was edited and no remote Work was submitted.
 
-
 <a id="guide-coordinated-studies"></a>
 
 ## 29. Coordinated Studies: implementation status and contracts
@@ -6255,11 +5252,7 @@ Verification is local/synthetic. No consumer project was edited and no remote Wo
 
 ### Status: fresh adaptive and fixed Fleet launch; recovery/transfer integration pending
 
-`lf run CONFIG --on-fleet FLEET` now queues one durable local coordinator for repeated Runs,
-fixed sweeps, automatic paired sweeps and fresh adaptive HPO without fidelity continuation.
-The Research Console's Run Work target selector exposes
-the same `fleet:NAME` route. Scientific Work YAML remains unchanged. This is a **limited public
-capability**, not completion of the full coordinated adaptive-HPO request.
+Select the Fleet with `lf run CONFIG --on-fleet NAME`.
 
 The existing single-cluster route and independent `MultiClusterSubmissionService` remain unchanged.
 Independent submissions are not coordinated HPO.
@@ -6351,7 +5344,7 @@ captures operational profiles and credential references, never credential values
 Checkpoint stream/continuation and distributed recovery; predictive/lookahead
 policy; member co-location; public pause/resume/reconcile and adoption; coordinator restart recovery;
 live membership expansion/drain; dataset-placement equivalence; checkpoint/artifact transfer,
-compression/resumption and distributed export; full placement/utilization TUI/HTML; StudyDecision
+compression/resumption and distributed export; full placement/utilization HTML; StudyDecision
 and dependency gating. Internal coordinator lifecycle/catalog controls are not substitutes for those
 public operations. Fleet retry refuses single-cluster replay; export refuses a coordinator-only
 package that would silently omit member evidence.
@@ -6525,7 +5518,6 @@ paired blocks; adaptive searches may prune under their existing scientific contr
 predictive work belongs to the current Study and its ordinary budgets: spare capacity is not
 permission to launch scientifically dependent downstream work or uninformative random proposals.
 
-
 <a id="guide-operational-reliability"></a>
 
 ## 30. Operational health, monitoring and deliberate recovery
@@ -6582,7 +5574,7 @@ recovery eligibility. Root/transport failures still invalidate the host query. A
 observation clears the prior query error; no manual history editing or scientific restart is needed.
 Shipped read probes select definitions and helper dependencies by name from one source snapshot,
 not loaded function line offsets that can become stale after an editable source update. Restart
-an already-open Console/monitor after upgrading LF to load the corrected probe implementation;
+an already-open monitor after upgrading LF to load the corrected probe implementation;
 this does not restart scientific Jobs or require modifying their immutable worker environments.
 
 SLURM retains queue/accounting source, raw state, reason, exit code, node and available times.
@@ -6641,9 +5633,9 @@ Example: [monitor.json](../examples/monitor.json). Operational deadlines are sec
 Progress expectations default to disabled. Some valid Works emit no metrics for hours; silence
 alone must not prove death. Heartbeat grace, provider freshness and scientific-progress expectations
 are independent configurable checks. Failed observations immediately show connectivity loss;
-repeated failures escalate health without repeated Console toasts.
+repeated failures escalate health.
 
-Closing Textual does not stop the detached monitor. Reboot/logout persistence is a separate OS
+Closing the terminal does not stop the detached monitor. Reboot/logout persistence is a separate OS
 service concern. Linux provides a preview-first systemd-user installer:
 
 ```sh
@@ -6710,26 +5702,6 @@ SMTP acceptance is not an inbox receipt. Exactly-once delivery cannot be guarant
 interrupted send; stable Message-ID supports receiver deduplication. No blanket mail-all policy
 or implicit external messaging is enabled.
 
-<a id="guide-operational-reliability-research-console"></a>
-
-### Research Console
-
-Bare `lf` → **Operational health…** (or Ctrl+P → Operational Health System) opens saved health,
-incident details and monitor settings. Refresh providers is explicit; Start/Stop affect the
-independent observer only. Save settings uses the same validator as `lf monitor config`.
-Send test email exposes acceptance or failure inline. While an operation is pending, duplicate
-activation is disabled; closing a panel does not cancel scientific work.
-
-Monitor and Console share nonblocking project/provider observation gates. While a same-cluster probe
-is in flight, readers retain native last-good records and their original clocks; receipt files are
-coalescing metadata, never proof of provider freshness. Separate SLURM Jobs retain separate lanes.
-An abruptly terminated observer releases its OS lock; it cannot leave a permanent probe barrier.
-
-Overview/Work/Studies display health separately from scientific state and last confirmation.
-Imported snapshots remain historical read-only evidence, with no expectation of a live host.
-Do not interpret a previously completed scientific result as invalid merely because its host
-cannot now be contacted.
-
 <a id="guide-operational-reliability-recovery-and-relocated-yaml"></a>
 
 ### Recovery and relocated YAML
@@ -6769,7 +5741,6 @@ lf retry job-20261118085647-14b15067 --config .wisdom-recovery/v17b.yaml \
 
 The native preview shows original, previous-approved and effective limits, inherited fields,
 requested GPUs/packing ceilings, code compatibility and reused/retried/pending Run identities.
-Bare `lf` → Study → **Resume Study…** uses this same plan and separate code/operational checkboxes.
 No YAML flag, Work declaration, `RecoveryAllocationGuard` or private recovery runner is needed.
 
 Historical fingerprints already contain execution/search policy. Recovery reconstructs only these
@@ -6797,9 +5768,7 @@ recovery; no live Job cancellation, extra GPU claim or silent new Study is impli
 #### Sequential Work recovery
 
 `lf retry JOB --config pipeline.yaml --dry-run --json` also supports `steps` containing one
-unseeded executable Work per sequential level. The same Console **Retry / Recover Work** action
-uses this plan. `strategy: sequential` lists each step as `reuse`, `retry` or `pending`, its original
-Run, next Attempt and registered checkpoint inventory. No adaptive state is fabricated.
+unseeded executable Work per sequential level.
 
 The original Execution and Run checkpoints stay in place. Successful predecessors are restored
 from persisted named values, artifacts and dataset outputs, not by rerunning Python to recover a
@@ -6930,9 +5899,7 @@ lf retry job-20261114083040-03345f81 \
 ```
 
 `operational_recovery.changes.physics_maximum_voxels` must show `4000000 → 8000000`; check the
-original Run, next Attempt, checkpoint inventory and resources too. The Console's **Recover Work…**
-uses the same plan, shows the exact difference and requires a separate allocation-approval checkbox.
-Revalidating a YAML clears that approval. Code acknowledgement alone is insufficient.
+original Run, next Attempt, checkpoint inventory and resources too.
 **Only after researcher approval**, apply using:
 
 ```bash
@@ -6958,12 +5925,9 @@ lf retry JOB --config experiments/preprocess/enrich_structures.yaml --accept-cod
 An unprepared exact native environment is a later preparation requirement, not evidence that
 owned checkpoints are unrecoverable. Apply still prepares a reviewed LF/consumer runtime and
 rechecks provider ownership, native controller lock, pinned YAML and duplicate recovery under
-the existing lock. Retained owner/dependency Jobs remain protected from cleanup. The Console's
-Work workspace offers **Recover Work…** with the same plan, YAML picker and explicit code checkbox;
-the initial click inspects only, and both rejection and accepted preparation remain visible.
+the existing lock. Retained owner/dependency Jobs remain protected from cleanup.
 
-The Console's **Resume Study…** offers the historical path, a YAML picker and Validate recovery
-plan. Missing historical YAML is not a reason to replay the full experiment. A selected YAML is
+Review a relocated YAML with `lf retry STUDY --config PATH --dry-run --json`. Missing historical YAML is not a reason to replay the full experiment. A selected YAML is
 compared against original persisted scientific identity after restoring the original seed namespace.
 Formatting/comments/key order do not define scientific identity. Parameters, input bytes, dataset
 identity, seeds, objectives, design and publication contracts must still match. Relative inputs
@@ -6982,21 +5946,9 @@ grant diagnostic. This is not a promise to rewrite an application's own multi-GP
 SLURM/exclusive scheduler allocations retain their exact request contract: an insufficient
 allocation is queued or rejected safely, never supplemented with ungranted GPUs.
 
-Recovery dialogs keep the compatibility checkbox, current blocking reason and confirmation
-controls outside the scrollable plan. Clicking Resume without a required acknowledgement or
-validated YAML explains why nothing was submitted; it never implies approval. Validation
-disables submission until its result arrives, including when the checkbox is toggled meanwhile.
-Once explicitly confirmed, recovery is submitted at most once and its outcome appears in the
-workspace or a persistent failure dialog.
-
 The selected file hash is pinned from preview to preparation; editing it invalidates the plan.
 Preview creates no Job, consumes no seed/budget, reserves no GPUs and downloads no checkpoint bytes.
-CLI `--dry-run` also leaves the saved operational audit unchanged. Explicit Console **Validate
-recovery plan** records an operational inspection request/outcome, but never changes scientific
-evidence or launches computation.
-Apply rechecks provider ownership under the native recovery lock; unreachable/ambiguous live
-ownership blocks duplication. A fresh, positively verified lost process can be recovered without
-falsely rewriting its scientific outcome to `failed`.
+CLI `--dry-run` also leaves the saved operational audit unchanged.
 
 Direct process verification scopes unreadable processes to the exact Job, rather than treating
 every same-user access denial as host-wide uncertainty. Positive creation-time evidence excludes
@@ -7005,7 +5957,7 @@ independent foreign-owned login session. Process names alone are never sufficien
 supervisor, scientific child or marked orphan still blocks recovery, as do inaccessible owners
 and unreadable processes whose independence cannot be proved. Inventory scans processes once
 and evaluates that snapshot separately for each Job; observation never signals processes or
-rewrites persisted scientific records. Restart an already-open Console after updating the local
+rewrites persisted scientific records.
 framework. The read-only probe also applies to older immutable remote environments without
 installing into them.
 
@@ -7014,13 +5966,13 @@ OS boot time. Verified pre-boot owners cannot survive the reboot; positively dat
 access processes are not their descendants. This does not rewrite cancellation/failure or
 grant permission based on an empty `htop`: a matching live Job marker, unknown birth/boot
 evidence, or an unresolved post-boot owner still blocks recovery. The same native probe is
-used by CLI and Console. Restart an already-open Console to load the updated probe.
+used by the CLI.
 
 Accepted recovery receives a `recovery_request_id`, linked from the origin's append-only events
 and new Job metadata/events. `lf jobs show NEW_JOB --json` exposes `recovery.phase`: accepted,
 preparing, scheduler acknowledged, runtime observed, scientific progress observed or terminal
 outcome. Admission is not progress; epoch zero is not training progress. Preparation failures retain
-their phase/category and controller logs. The Console shows the request ID and observed phase.
+their phase/category and controller logs. Results include the request ID and observed phase.
 
 <a id="guide-operational-reliability-saved-recovery-history-including-rejected-requests"></a>
 
@@ -7037,15 +5989,12 @@ retry/dependency/scientific identities, never display names, and shows missing d
 than fabricating history. Events are paged newest-first; `next_offset` selects older events.
 
 Study workspace → **Recovery history** opens the same paged view, with linked Jobs, request IDs,
-phases and event details. Apply and explicit Console inspection allocate a request ID before
+phases and event details. Apply allocates a request ID before
 validation: rejected ownership, missing state or incompatible configuration remains auditable even
 when no new Job exists. Rejection leaves scientific records and completed Runs untouched.
 An audit-write failure is reported rather than falsely claiming the request was durably recorded.
 
-On recovery failure the Console keeps a persistent dialog with the phase, request ID, bounded
-diagnostic and Logs / Saved history / Back to plan controls. It does not repeatedly notify on polls,
-and closing the dialog is not another retry. A successful preview is not admission; only apply may
-launch preparation, and it revalidates the exact plan under the existing ownership lock.
+Recovery diagnostics retain the request ID, phase, bounded error details and controller logs.
 
 Fixed/repeated designs use owned design/Run/Attempt records; adaptive Studies require their genuine
 controller state. Valid Runs remain valid, failed/interrupted Runs create new Attempts, spent
@@ -7085,7 +6034,7 @@ Registered Execution/Run bindings are checked before managed state is loaded or 
 owner or corrupt registration is rejected without changing payloads. Older Attempts of the same
 logical Run remain usable. Code/scientific compatibility still requires native recovery validation
 and explicit acknowledgement where applicable; this owner check does not waive it.
-Recovery preview/Console show the last registered descriptor with **not checked** integrity,
+The recovery preview shows the last registered descriptor with **not checked** integrity,
 without downloading payload or promising
 epoch continuation. Historical `resumed_from_checkpoint` indicates availability at Attempt start,
 not proof of application restoration; subsequent progress is separate.
@@ -7123,7 +6072,7 @@ multi-host chaos scenario remain outside that demonstrated acceptance.
 
 Adding fixed-sweep values/seeds uses **Extend Study**, not Resume. Its reviewed delta receives
 a separate native Execution/Job; previous revisions and physical Attempt/time expenditure remain
-unchanged. A failed delta still uses native `lf retry` / Console **Resume Study…** on its linked
+unchanged. A failed delta still uses native `lf retry` on its linked
 Job, preserving its Execution and successful Runs. The series follows the exact retry lineage
 without duplicating evidence. Missing Job plus existing preparation/provider state is uncertain,
 not permission to resubmit. Only a proven pre-Job handoff gap can reuse the preallocated ID.
@@ -7135,7 +6084,6 @@ cells using normal native managed deployment, with separate code/runtime provena
 inference. It does not relabel completed Runs as new-code evidence. Strict equivalence remains
 available with `--code-policy strict`. Reviewed source is pinned through preparation, and the actual
 host's staged semantic contract/Execution identity is attested before provider submission.
-
 
 <a id="guide-resource-safety"></a>
 
@@ -7293,7 +6241,7 @@ lf resources --report --on CLUSTER --since 2026-10-13T00:00:00Z --until 2026-10-
 `balanced` preserves defaults; `throughput` uses 3 s informative TTL/20 s fairness wait;
 `shared-host` uses 10 s TTL/15 s wait; `conservative` uses 120 s startup and longer device backoff.
 No profile changes scientific parameters or concurrency ceilings. Overrides are validated and
-propagate through native direct/remote submission. The Console's Advanced YAML can edit
+propagate through native direct/remote submission. The YAML profile declares
 `resource_safety`; existing profiles use balanced without a parallelism migration.
 
 CPU-only Job heartbeats create no GPU helper. New operational `usage.jsonl` rotates above 2 MiB
@@ -7362,7 +6310,6 @@ Primary references: [official NVIDIA binding](https://pypi.org/project/nvidia-ml
 [CUDA visibility/order](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/environment-variables.html),
 [NVIDIA SMI](https://docs.nvidia.com/deploy/nvidia-smi/index.html),
 [CiTIUS reservation manual](https://wiki.citius.gal/en:centro:servizos:servidores_de_computacion_gpgpu).
-
 
 <a id="guide-developer-experience"></a>
 
@@ -7533,15 +6480,9 @@ requires TTY and existing exact registration, uses the pinned project cwd, passe
 sandbox upgrades and launches no scientific work. No global Codex configuration was changed during
 this implementation; registration is tested using disposable simulated client state.
 
-<a id="guide-developer-experience-console-and-skills"></a>
+<a id="guide-developer-experience-skills"></a>
 
-### Console and Skills
-
-Work/Study root tables have local name/state/cluster/exact-ID filters. Typing does not call the
-provider. Filtering, opening and refreshing use the same filtered rows and exact entity identity.
-Unchanged snapshots update freshness without clearing tables; changed snapshots retain scroll and
-the existing selection logic. Removed widgets discard late presentation replies without stopping
-science. Other domain screens keep their own layouts and controls.
+### Packaged Skills
 
 The packaged Work and Study Skills now route through these real authoring commands and explain
 design choices, missing/censored evidence, imports, explicit input types and the actual native
@@ -7559,7 +6500,6 @@ larger Workspace extraction, comprehensive MCP/output-schema improvements and th
 Skills remain pending. No live GPU/SLURM/SSH, external agent conversation or complete backend suite
 is claimed. Existing domain owners, public commands/JSON and unfinished incremental extensions
 remain authoritative.
-
 
 <a id="guide-integration"></a>
 
@@ -7585,8 +6525,7 @@ lf ai capabilities --limit 20 --json
 ```
 
 Legacy init remains science-only. `--interactive` asks about agent/memory modes in a TTY.
-No dependency is installed automatically. **Agents / knowledge…** in the Console uses the same
-Python services, displays pending/error/success and confirms asset setup. Consumer instructions
+No dependency is installed automatically. Consumer instructions
 teach public APIs, not framework internals. The root contributor guide is canonical; detailed
 contracts were preserved in [FRAMEWORK_CONTRACTS.md](ai/FRAMEWORK_CONTRACTS.md). Spanish explains it.
 24 packaged specialized Skills copy into `.agents/skills/`; `lf ai skills examples` exposes native
@@ -7650,7 +6589,7 @@ Exact Job cancellation uses the same signed approval service, not a second autho
 The stdio operator selects `--toolsets core,operations --permissions READ,PLAN,OPERATE`.
 `prepare_job_cancellation(job_id)` reads saved metadata only, without a provider query or write;
 `request_job_cancellation(job_id)` proposes but does not stop anything. The human reviews the
-exact project/Job/scheduler/provider binding and scope through the same local CLI/Console below.
+exact project/Job/scheduler/provider binding and scope through the same local CLI below.
 Then `apply_job_cancellation(request_id, plan_hash)` reobserves, revalidates ownership and invokes
 native `JobService.cancel`. It affects that exact Job, not every Job in the semantic Work, and
 retains scientific evidence. Unknown ownership/changed plans block apply; Fleet is explicitly
@@ -7679,8 +6618,7 @@ lf ai approvals show approval-EXACT
 lf ai approvals approve approval-EXACT --plan-hash EXACT_HASH
 ```
 
-The CLI requires a real local TTY and the typed full request ID. Console shows every argument and
-requires the same typed confirmation. Approval does not apply the edit: the agent calls
+The CLI requires a real local TTY and the typed full request ID. Approval does not apply the edit: the agent calls
 `apply_agent_action(request_id, plan_hash)` separately, within the requested expiry (maximum
 15 minutes). Exact project, arguments, target revisions and plan hash are revalidated. Signed
 records, a cross-process claim and metadata audit reject forged/stale/replayed/concurrent requests.
@@ -7818,768 +6756,3 @@ Standards: [MCP](https://modelcontextprotocol.io/specification/latest),
 [Agent Skills](https://agentskills.io/specification).
 
 <a id="guide-graph-science"></a>
-
-## 34. Graph topology and independent-control calibration
-
-These generic NumPy algorithms are usable directly from Python, without a Work, Job, GPU,
-consumer-specific geometry or training framework. `topology` and `stats` use lazy exports;
-using these components does not import Torch, scikit-learn or POT. They do not introduce an
-execution engine or storage system. A native Work can call the same public APIs.
-
-### Precomputed dissimilarities
-
-DBSCAN, HDBSCAN and Agglomerative with `single`, `average` or `complete` accept
-`distance="precomputed"`. Ward and ordinary KMeans/MiniBatchKMeans reject it. Features `[N,F]`
-and custom neural `Distance` objects retain their existing contracts.
-
-```python
-from lambdaforge.clustering import HDBSCAN, silhouette_score
-from lambdaforge.distances import validate_dissimilarity
-
-# D is a dense [N,N] dissimilarity matrix, for example from fgw.pairwise(..., symmetric=True).
-D = validate_dissimilarity(D, max_pairwise_bytes=512 * 1024**2)
-clusters = HDBSCAN(min_cluster_size=10, distance="precomputed").cluster(D)
-score = silhouette_score(D, clusters, distance="precomputed")
-```
-
-Validation requires nonempty square, real numeric, finite, nonnegative values and an **exact
-zero diagonal**. Default symmetry tolerances are `atol=1e-10`, `rtol=1e-8`; the check changes
-no data. These tolerances do not make a matrix a metric or assert the triangle inequality.
-For approximate FGW asymmetry, choose explicitly:
-
-```python
-D = validate_dissimilarity(D, symmetry="average")  # changes both directions to their mean
-```
-
-An arithmetic mean changes the discrepancy, does not improve the local solver's accuracy and
-must be a scientific choice. Nothing clips negatives, zeros self-costs or fills missing entries.
-Do not pass partial NaN matrices to clustering. The float64 `N*N*8` guard runs **before**
-conversion/CPU transfer; it bounds the input/output matrix, not the backend's entire workspace.
-HDBSCAN explicitly copies input internally to avoid its backend modifying caller data.
-Silhouette retains noise as label `-1`; remove those rows/columns and labels explicitly if
-your intended statistic excludes noise. It still needs 2 to N-1 distinct labels.
-
-### H0 superlevel merge trees
-
-```python
-import numpy as np
-from lambdaforge.topology import SuperlevelMergeTree
-
-tree = SuperlevelMergeTree().fit(
-    values=np.array([5., 2., 4., 1., 3.]),
-    edges=np.array([[0, 1], [1, 2], [2, 3], [3, 4]]),  # [E,2], undirected
-    vertex_weights=np.array([1., 2., 3., 4., 5.]),
-)
-tree.persistence_diagram()  # ((5., None), (4., 2.), (3., 1.))
-tree.components_at(2.)     # active graph: values >= 2
-tree.region_at(1, 3.)      # branch 1 before its merge/death
-tree.mass_curve(0)         # descending event levels, weighted post-event mass
-```
-
-Edges use `[E,2]`, including `np.empty((0,2), dtype=int)` for no edges. Duplicate edges and loops
-are harmless. Values must be finite real scalars; weights are finite nonnegative masses with
-positive finite total. A field span or total mass exceeding float64 is rejected, not rescaled.
-
-Union-find processes whole equal-valued plateaus together. An older branch (higher birth) survives
-a merge; equal births use the smallest birth-plateau vertex ID. This deterministic tie policy
-may rename tied branches after vertex permutation; connected partitions and the persistence
-multiset remain invariant. A strictly increasing field transform preserves topology, not numerical
-persistence. `death=None`, `persistence=None`, `essential=True` explicitly identify the surviving
-branch of each disconnected component. No arbitrary infinite/zero essential persistence is stored.
-An ordinary branch exists at `death < threshold <= birth`; querying its death or below is an error.
-After absorbing a younger branch the elder continues as the combined region.
-
-`branches` retain birth plateaus, parents, children and merge-event IDs; `events` retain growth
-and fusion hierarchy. Each vertex is stored once in an event and once in a contiguous subtree
-index. Construction is O(N log N + E alpha(N)) with deterministic ordering overhead and O(N+E)
-storage; region output is proportional to its vertex count, not to a rebuilt graph. These are
-topological prominence and connectivity, **not** HDBSCAN density or statistical confidence.
-
-### Stable regions and threshold membership
-
-```python
-from lambdaforge.topology import StableRegionSelector, uniform_membership, weighted_iou
-
-selection = StableRegionSelector(
-    min_persistence=1., min_mass=1., min_width=1., min_samples=2,
-    min_iou=.8, overlap="disjoint",
-).select(tree)
-for region in selection.regions:
-    print(region.branch_id, region.interval, region.mass, region.membership)
-print(selection.rejected)  # reason per unselected branch; no fabricated interval
-phi = uniform_membership(tree, branch_id=1, lower=2., upper=4.)
-```
-
-The selector searches branch event levels plus the observed floor/death boundary, choosing the
-**widest** interval satisfying all constraints, not a tiny interval maximizing IoU. Width ties
-prefer larger endpoint IoU, then higher upper level. The core at the upper level must meet
-`min_mass`. Stability is core mass / support mass, the weighted IoU of nested endpoint regions.
-The lower endpoint is open: support is the limit **above** that level, never the post-merge region.
-`min_samples` counts candidate threshold endpoints, **not independent observations**. Essential
-branches use the observed field floor/span; this does not assign them finite persistence.
-
-For uniform thresholds on `(lower,upper]`, `membership[i]` is the exact normalized integral of
-`1[i in region(u)]`. Event subtrees entering a branch determine membership; scalar intensity
-alone is insufficient after a merge. A death boundary may be an integration endpoint of measure
-zero, never crossed. `discrete_membership(tree, branch_id, thresholds, weights)` instead uses
-an explicitly normalized discrete threshold distribution; all levels must be inside the lifetime.
-These are spatial memberships, **not probabilities of a scientific event**.
-
-`overlap="allow"` explicitly keeps possibly overlapping parent/child supports. Default `disjoint`
-greedily accepts widest intervals first and rejects any later overlapping support; it is not a
-global packing optimum and never trims masks or silently redistributes mass. Dense memberships
-have an explicit `max_membership_bytes` guard (default 256 MiB, retained N-vectors only).
-
-`weighted_iou(a,b,weights=w)` is `sum(w*min(a,b))/sum(w*max(a,b))`; binary indicators give
-weighted set IoU. `weighted_dice` is `2*sum(w*min(a,b))/sum(w*(a+b))`. Fractional inputs give
-fuzzy spatial overlap. Empty union/total uses explicit `empty_value` (default 1), not missing
-scientific evidence. All memberships are in `[0,1]`; vertex alignment is the caller's responsibility.
-
-### Independent negative controls and resampling
-
-```python
-from lambdaforge.stats import EmpiricalNullCalibrator, bootstrap_quantile
-
-null = EmpiricalNullCalibrator(tail="upper", alpha=.05).fit(reference_scores)
-result = null.evaluate(new_score)
-# Or: one null sample per independent object, NOT one per dependent candidate:
-null.fit_groups(candidate_scores, object_ids, reducer="max")
-result = null.evaluate_group(new_object_scores)
-interval = bootstrap_quantile(reference_object_maxima, .95, seed=42, n_resamples=1000)
-```
-
-Upper-tail `p=(1+count(reference >= score))/(n+1)`; lower-tail uses `<=`. Ties are inclusive and
-reported. `reject` means `p <= alpha`. Resolution/minimum p is `1/(n+1)`; a warning explains when
-alpha makes rejection impossible. `reference_level` is a descriptive empirical quantile, **not**
-an alternative decision threshold: the rank/p-value owns the decision. Results retain tail,
-alpha, ties, group sizes and calibration unit. `fit_groups` allows explicit `max` or `min` and
-`evaluate_group` applies that same statistic to the new object.
-
-Score definition, candidate generation and selection must be fixed before calibration, with
-independent, exchangeable negative objects. Group maxima address any false detection in a negative
-object under those assumptions, **not** the proportion of false regions in positive objects,
-posterior truth, arbitrary distribution shifts or conditional error guarantees. This API does not
-reuse regression `ConformalPredictionInterval` or infer a functional interpretation from persistence.
-
-`bootstrap_statistic(values, statistic, group_ids=..., strata=..., seed=...)` resamples whole
-independent groups with replacement, retaining all rows and multiplicity. A statistic on pooled
-rows is affected by unequal group sizes; first reduce each object to a scalar for equal-object
-weight. Every group must belong to one stratum; strata preserve unit counts, not conditional
-validity. Results report estimate, approximate percentile CI, confidence level, resamples, seed,
-sampling unit/count and degeneracy. Percentile bootstrap is not an exact finite-sample guarantee;
-small/degenerate control collections remain weak evidence. `bootstrap_quantile` uses the same
-unit policy and NumPy linear empirical quantiles. No multiple-testing correction is implicit.
-
-Runnable examples: [graph and controls](../examples/graph_regions_calibration.py) and
-[scaling benchmark](../examples/benchmark_merge_tree.py). References:
-[GUDHI persistence](https://gudhi.inria.fr/doc/latest/group__persistent__cohomology.html),
-[Phipson and Smyth, nonzero empirical p-values](https://gksmyth.github.io/pubs/PermPValuesPreprint.pdf),
-[scikit-learn HDBSCAN](https://scikit-learn.org/stable/modules/generated/sklearn.cluster.HDBSCAN.html).
-Additional clustering/prototype-assignment extensions remain tracked in the acceptance ledger.
-
-<a id="fgw-blocks"></a>
-
-### Bounded and resumable FGW matrices
-
-`FGWMatrixBuilder` reuses the existing FGW solver; it is not another Work runner or cache.
-It accepts square and rectangular object collections, enumerates row-major pairs deterministically,
-and bounds block size and numerical thread pools explicitly (default 32 comparisons, one thread).
-
-```python
-from lambdaforge.distances import FGWMatrixBuilder, FusedGromovWassersteinDistance
-
-builder = FGWMatrixBuilder(FusedGromovWassersteinDistance(alpha=.5), block_size=32)
-square = builder.build(objects, symmetric=True)
-cross = builder.build(new_objects, prototypes)  # [len(new_objects), len(prototypes)]
-for block in builder.blocks(objects, symmetric=True):
-    print(block.pairs, block.values, block.complete, block.diagnostics)
-```
-
-`symmetric=True` is an explicit assumption about the feature metric: only the upper triangle,
-including self comparisons, is solved and reflected. This does not claim both local solver
-orientations are numerically equal. Two supplied collections are rectangular and cannot request
-reflection, even if their lengths match. With one collection and `symmetric=False`, each
-orientation is computed. Existing `distance.pairwise(...)` behavior/signature is unchanged.
-
-`blocks()` streams bounded comparison blocks without allocating an entire result matrix.
-`build()` returns `FGWMatrixResult`: read-only `values`, exact operation `identity`, `symmetric`
-and bounded diagnostics per block (pair range/count, convergence count, total iterations, maximum
-marginal residual, failure count and at most eight shortened errors). No dense transports are
-retained for the complete matrix; use `distance.solve` for selected coupling details.
-
-Default `error_policy="raise"` propagates the first failed comparison. Explicit `"record"`
-continues with **NaN**, never a fabricated distance, for a failed comparison. `complete` means
-finite comparisons, **not** every solve converged or found a global optimum. Missing dependencies
-and memory-budget errors always propagate. Consumers must check completeness before clustering,
-publishing or returning strict JSON. Partial matrices are rejected by dissimilarity validation.
-Checkpoint JSON stores failed values as `null` with an error record; NaN is restored only in memory.
-
-The default `max_memory_bytes` is 512 MiB. Estimates include dense geometry/transport workspace,
-numeric feature conversion, block scratch space, identity metadata, accumulated bounded summaries
-and two output buffers for `build()`. This is not a hard RSS cap or a bound on arbitrary user
-feature callbacks/encoders. Input objects themselves are already resident. For large collections,
-stream `blocks()` into your native managed outputs rather than increasing the dense budget blindly.
-
-Inside an executing native Work, the exact same API supports:
-
-```python
-result = builder.build(objects, symmetric=True, work=self)
-```
-
-Every block uses `self.resume_map(..., workers=1, retries=0)` and native safe JSON checkpoints.
-No machine paths, pickle, extra lock system or parallel filesystem cache is introduced. Completed
-blocks survive interruption; only the interrupted block is repeated. Missing, malformed, incomplete,
-checksum-invalid or wrong-identity blocks are recomputed; failed recorded blocks are not reused.
-Operation identity includes versioned encoding, exact structures/features/weights and original total
-masses, relational mode, ordered collections, symmetry, solver parameters/class, thread count and
-LambdaForge/POT/NumPy/SciPy versions. Block size/memory limit are operational, not scientific identity.
-
-Numeric features are identified by exact dtype/shape/canonical-endian bytes. Opaque features require
-`feature_encoder(features) -> bytes` defining an exact deterministic encoding. Callable metrics
-require `metric_identity="my-metric/implementation-revision"`; update that authored identifier when
-their scientific implementation changes. LambdaForge does not guess closure equivalence or serialize
-arbitrary Python objects. The checksum detects corruption, not malicious rewriting with a new hash.
-Native Work identity, recovery ownership and compatible-code-change checks still apply independently.
-This API checkpoints comparisons; it does not promise resumable internal iterations of a POT solve.
-
-<a id="fgw-barycenters"></a>
-
-### Real FGW barycenters and relational structures
-
-`FGWBarycenter` calls the actual optional POT `ot.gromov.fgw_barycenters`, not an arithmetic
-average of unmatched nodes. It optimizes a **local synthetic relational prototype** with authored
-support size. A medoid is instead a real observation; a synthetic barycenter need not correspond
-to any physically realizable object. The number of support nodes is not selected as an optimum.
-
-```python
-from lambdaforge.distances import FGWBarycenter
-
-result = FGWBarycenter(n_support=16, alpha=.5, seed=42, n_init=3).fit(
-    objects, object_weights=None, support_weights=None,
-    init_structure=None, init_features=None,
-)
-prototype = result.prototype
-print(result.objective, result.converged, result.warnings)
-```
-
-All objects must have finite numeric `[N,F]` features in a common dimension. This version supports
-strictly `0 < alpha < 1`, balanced probability masses, squared structural loss and squared-Euclidean
-feature cost. It rejects custom feature metrics/opaque features and endpoint-alpha barycenter claims.
-Object weights are normalized explicitly; positive total is required. Support weights must be strictly
-positive because POT divides by them during updates. Source measures may have nonuniform weights.
-No automatic rescaling is performed; alpha mixes components whose units/scales must be chosen deliberately.
-To make a cluster prototype, pass exactly the selected cluster's objects and explicit object weights.
-
-Default `StructuredMeasure` validation remains symmetric/nonnegative/zero-diagonal. Explicit
-`StructuredMeasure(..., relational=True)` permits a nonzero diagonal for symmetric relationships.
-POT's barycenter structure is retained in that mode, **without zeroing its diagonal**. Such a relation
-is not asserted to be a metric. The same FGW distance/block builder accepts it afterwards. Complex
-geometry/masses are rejected rather than silently cast to real; arbitrary features remain supported
-by the ordinary distance API, not by this numeric barycenter formulation.
-
-Controls: `n_support`, `alpha`, `max_iter=100`, `tol=1e-7`, `seed`, `n_init=1`, `threads=1`,
-`max_memory_bytes=512 MiB`, `transport_max_iter=200` and `transport_tol=1e-9`. The last two apply
-to **post-optimization** transport checks; POT's inner barycenter solves also use `max_iter`.
-Explicit initial C `[support,support]` and X `[support,F]` apply to every restart. Both supplied
-initializations can make restarts identical; no unrequested perturbation is added. Otherwise POT's
-seeded structural initialization is used. The result records every generated start seed. Sequential
-multistart chooses the smallest observed valid weighted final-prototype objective, not a global optimum
-or necessarily a converged start. Invalid starts have explicit failure diagnostics; all invalid raises.
-
-The result retains the relational `prototype`, normalized object weights, selected start seed,
-restart summaries, parameter-change histories, iterations, warnings and final-object comparisons.
-`objective` is explicitly **postchecked** as `sum(lambda[k] * FGW(final_prototype, object[k]))`.
-Its `comparisons` contain newly solved feasible couplings and objective histories at the **final**
-prototype. They are not mislabeled as POT's lagging pre-update transports. POT's parameter-change
-logging mode does not provide a weighted final objective history; `backend_objective=None` says so.
-
-In tested POT 0.9.6 and 0.9.7.post1, the barycenter stopping test accepts either small feature
-change **or** small structure change. The wrapper does not silently call that full convergence:
-`converged` requires **both** changes below tolerance and converged final comparisons. Otherwise
-it returns honest nonconvergence and a warning, even when POT stopped early. This still does not
-prove a global minimum or identify a unique node ordering. Memory estimates include POT's logged
-per-iteration transports; excessive support/object/iteration combinations fail before solving.
-
-Run [the weighted matrix/barycenter example](../examples/fgw_barycenter.py). Numerical contracts
-are tested against both backend versions described above. Reference:
-[POT FGW barycenters](https://pythonot.github.io/gen_modules/ot.gromov.html#ot.gromov.fgw_barycenters).
-
-<a id="guide-scientific-authoring"></a>
-
-## Scientific authoring: operation contracts, samples and ETL
-
-LambdaForge owns scientific operations, typed evidence and the native Work lifecycle. A visual
-client owns its canvas, generic expressions/branches/loops and Python generation. There is no
-node interpreter, second dataset registry, graph executor or additional HPO engine here.
-Generated classes subclass `Work` and implement ordinary `run(...)`; they work without a GUI.
-The existing GraphSAGE, NNConv, PNA, GINE, GVP/GVPGNN, PaiNN, SchNet, DimeNet and structural
-Transformer implementations are reused, not replaced by visual-specific models.
-
-### Discover and select operations
-
-```sh
-lf catalog --json
-lf catalog PaiNN --kind model --json
-lf catalog --kind etl --json
-```
-
-```python
-from lambdaforge.catalog import OperationCatalog, ComponentFactory, ContractError
-
-catalog = OperationCatalog()
-description = catalog.describe("PaiNN", kind="model")
-catalog.validate("MLP", {"in_features": 2, "out_features": 1}, kind="model")
-selected_class = catalog.resolve(description["id"])
-```
-
-`operation-catalog-v1` ships as package JSON; discovery reads metadata, not Torch, sklearn,
-sample arrays, networks or plugin implementations. Resolution imports only the selected
-implementation and its actual dependencies. IDs are fully qualified `module:Class`, or
-`plugin:KIND:NAME`; short aliases ignore case, hyphens and underscores. Ambiguities require an
-exact ID. `ComponentRegistry.aliases("activation"|"normalization")` exposes registered aliases
-publicly, including process-local registrations. Native short aliases retain their historical
-precedence in ComponentRegistry; the metadata catalog requires namespaces when names collide.
-Runtime-only custom aliases are not portable declarations: distribute a plugin entry point.
-
-Descriptors include provider/version, translatable description/translation key, constructor
-annotations/defaults, explicit factory configuration ports, method ports, state/instance policy
-and native documentation. Not every operation has a fully machine-readable tensor equation:
-`shape_status="see-native-docstring"` and `contract_status="native-signature"` explicitly mean
-unresolved, **not** guaranteed compatible. Core MLP and graph encoders have curated tensor
-ports; PaiNN/GVPGNN expose invariant node output separately from latent polar-vector state
-`[N,C,3]`. GVP returns a scalar/vector tuple. Structural attention preserves `[B,N,F]` and
-padding. Geometry/topology and units come from the consumer; no protein assumptions or inferred
-neighbors. Symmetry descriptions are only asserted for the documented operators.
-
-`check_ports(source, target)` rejects explicit kind/dtype/units/rank/fixed-dimension conflicts;
-it is not symbolic shape solving. `validate` binds the selected Python constructor and checks
-declared primitive argument types without constructing a model; constructor-specific ranges,
-cross-parameter constraints and runtime tensor checks still belong to the native implementation.
-A GUI must not claim unresolved constraints were proved or execute constructors during discovery.
-The JSON Schema is packaged at `schemas/operation-catalog-v1.json`.
-
-Plugins use the existing PluginRegistry entry points and provenance checks. A provider may put
-`lambdaforge.operations.json` alongside its distribution `METADATA`, using the same schema and
-exact `plugin:KIND:NAME` ID. The installed entry point owns implementation/provider/version,
-not an arbitrary redirect in the JSON. Absent sidecars are `contract_status="undeclared"`;
-do not invent ports. Metadata is limited to 1 MiB per provider. Invalid/unsupported declarations
-fail explicitly. `ContractError.to_dict()` contains `code`, `message`, `details`; CLI catalog
-errors return exit 2 and `operation-error-v1`. Codes include `UNKNOWN_OPERATION`,
-`AMBIGUOUS_ALIAS`, `CONTRACT_VERSION`, `INVALID_CONTRACT`, `INVALID_PARAMETERS`,
-`MISSING_DEPENDENCY`, `ABSTRACT_OPERATION`, `INCOMPATIBLE_PORT`, `INCOMPATIBLE_SHAPE`.
-
-Factories are portable class/kwargs specifications, not shared modules:
-
-```python
-from lambdaforge.nn import MLP
-
-activation = ComponentFactory("prelu", "activation", {"num_parameters": 1})
-normalization = ComponentFactory("layernorm", "normalization", {"eps": 1e-6})
-model = MLP(2, 1, hidden=[4, 8],
-            activation=activation.component_type(), activation_kwargs=activation.kwargs,
-            normalization=normalization.component_type(), normalization_kwargs=normalization.kwargs)
-a, b = normalization.build(features=4), normalization.build(features=8)
-provenance = activation.provenance()
-```
-
-Each construction/build creates independent parameters; reusing an instance intentionally
-shares weights and mutable buffers. Train/eval is explicit. Normalization factories reject
-authored feature widths; the receiving layer supplies its width. MLP, ResidualMLP, CNN2D,
-GCN and GraphSAGE support documented class/kwargs pairs. Check `configuration_ports` for each
-selected constructor: fixed-activation architectures such as PaiNN do **not** acquire arbitrary
-injection through this API. Gated activations can change widths; the client must account for it.
-
-### Identified multi-asset samples
-
-`from lambdaforge.data.samples import FieldSpec, SampleSchema, SampleDataset, collate_samples,
-collate_graphs` exposes a lazy reader over the **existing** DatasetArtifact/member index.
-Pass a native resolved `{dataset: NAME@VERSION}` Work input root; native DatasetService handles
-placement/materialization, not this loader. No hidden downloads or registration happen here.
-[`examples/sample-schema.json`](../examples/sample-schema.json) is an actual versioned example;
-`schemas/sample-schema-v1.json` is packaged. The same mapping can live in YAML or declared
-dataset metadata; the consumer chooses it explicitly instead of guessing from filenames.
-
-Each field declares logical asset, format (`npz`, `npy`, `json`, `csv`), selected array/key/index
-path, dtype, sample shape (excluding batch), axes/units, role and missing/collate policy. Metadata,
-targets, partitions and id may be selected without opening assets. Roles distinguish model input,
-target/loss, metadata, masks, indices, coordinates and vector channels. Named `bindings` map model
-argument → field; targets/loss/metadata cannot be bound as inputs. Field selection is ordinary
-consumer Python and can be a native sweep/search parameter, not an additional optimizer.
-
-```python
-from lambdaforge.data.samples import SampleSchema, SampleDataset, collate_samples
-
-schema = SampleSchema.from_mapping(declared_mapping)
-train = SampleDataset(resolved_dataset_path, schema, partitions={"split": "train"})
-report = train.preflight()                 # declarations/index only, not decoded arrays
-small = train.preview(samples=2, max_bytes=1_048_576, max_seconds=2)
-batch = collate_samples([train[0], train[1]], schema)
-inputs = schema.model_inputs(batch["fields"])
-```
-
-Construction verifies the exact index checksum and scans bounded member metadata (default
-100,000 members, 64 MiB index, 1 MiB declaration), never sample bytes. Preflight reports required
-asset declarations, not proof of value compatibility. Access validates selected asset SHA-256,
-dtype and shape; defaults never excuse corruption/disappeared declared bytes. Missing optional
-declarations/keys use `none` or an explicit JSON default and always retain a presence mask.
-IDs, exact content identity, selected assets and partitions remain in sample provenance.
-
-Per-sample default limits are 32 MiB encoded/decoded budget and a cooperative 5-second deadline;
-preview uses one shared byte/time budget and 0–20 samples. These are conservative read/allocation
-guards, not an OS RSS quota or preemption of a blocked native filesystem call. NPY versions 1/2
-and non-object arrays only; NPZ selected-member expansion is checked before decode. Paths cannot
-traverse symlinks or escape the native root; remote URI assets require native placement first.
-CSV values stay strings unless the recipe explicitly converts them. Unsupported types fail,
-not pickle or implicit dtype coercion. Large inventories beyond these explicit limits require
-a different batching/index access design; this version does not silently truncate them.
-
-`collate_samples` requires equal dtype/shape for `stack`, keeps `ragged`/`list`, or explicitly
-zero-pads only the first sample axis with `masks["FIELD:padding"]`. Presence masks are separate.
-`collate_graphs(graphs, node_fields=(...), edge_fields=(...))` concatenates disjoint graphs,
-validates local edge bounds/cardinality, offsets edges and returns `batch`, `ptr`, ids/provenance.
-Vector axes remain `[N,C,3]`; no flattening. Nothing silently joins graphs or promotes dtypes.
-NumPy batches can be explicitly converted to tensors by the consumer.
-
-### Ordinary ETL and train-only learned state
-
-`lambdaforge.etl` provides `ListFiles`, `ReadRecords`, `WriteRecords`, `SelectFields`,
-`JoinRecords`, `PartitionRecords`, `WriteSampleAssets`, `ValidateRecords`, `TrainStandardizer`, `Download`.
-Call these from Python; generic derive expressions, branches and loops remain ordinary Python.
-Readers/writers support the formats above; writers refuse overwrite/object arrays and write only
-the explicitly supplied managed output/checkpoint staging path. They are not independent
-publishers. `ValidateRecords` streams identified decoded rows through SampleSchema's shared
-field dtype/shape checks, preserving original values/partitions without implicit imputation.
-`JoinRecords` permits explicit left/inner one-to-one joins, bounded right inventory,
-unique IDs, no column collisions and equal partition labels. Rename first; many-to-many joins
-are deliberately unsupported. `SelectFields` preserves id/partitions and filters explicit equality.
-`PartitionRecords` hashes seed + explicit group/id deterministically, preserves group isolation
-and refuses overwriting split labels. Fractions are expected proportions, not exact stratification.
-
-`TrainStandardizer.fit(values, ids=..., splits=["train", ...], fold="cv-1")` fits once on
-identified finite 2D training data; `transform(..., fold="cv-1")` cannot refit or cross folds.
-`state_dict`/`from_state_dict` are portable JSON. Create one state per fold/trial; do not fit on
-validation/test, concatenate folds, or reuse fitted state across incompatible inputs. This is a
-guarded explicit API, not proof the caller's authored split labels are truthful. Other learned
-transformers/tokenizers must obey the same training-only contract; no generic tokenizer engine
-is claimed. See [sklearn data leakage guidance](https://scikit-learn.org/stable/common_pitfalls.html#data-leakage).
-
-`Download(timeout=30, retries=3, max_bytes=268435456, credential=None)` calls native
-`work.cache.fetch`, with required exact SHA-256, bounded decoded bytes, atomic cache publication
-and cancellation between reads/retries. Socket timeout still bounds blocked I/O; it is not
-instantaneous preemption. Credential-bearing/query URLs are refused. Optional `env:NAME` or
-`keyring:IDENTIFIER` bearer references use CredentialService, require HTTPS and cannot redirect
-outside their exact origin. Configure the reference on the execution host through native
-credential mechanisms; LambdaForge never forwards a laptop secret implicitly. Secrets are not
-persisted in cache records or echoed authenticated HTTP failure reasons. Discovery never makes
-requests. Native cache also accepts `max_bytes`, `cancelled` and `credential` explicitly.
-
-Use `Work.resume_map` for per-member checkpoints and `outputs.dataset(...)` for atomic
-publication, targets/global assets/content/lineage and native registry visibility. A recipe must
-not publish after cancellation. The reference example writes managed checkpoint files and stores
-logical dependencies, not machine paths, in resumable-map state; publication uses its explicit
-`source_checkpoint`. Failure preserves checkpoints, publishes no partial dataset and native retry
-reuses valid items. These operations do not bypass scientific identity or recovery checks.
-
-### Classical estimators, not differentiable modules
-
-Install optional `lambdaforge[estimators]`. `SklearnEstimator(algorithm, parameters=None,
-seed=0, threads=1)` lazily wraps sklearn decision trees, random forests, conventional gradient
-boosting classifiers/regressors and SVC/SVR. `capabilities` declares fit/predict/probability,
-no transform, CPU and non-differentiability. SVC probabilities require explicit `probability=True`.
-Use native Work metrics/objectives/HPO; there is no second trainer. Random state/thread policy
-is explicit rather than hidden backend overrides. GradTree/NODE/GRANDE remain different models.
-
-Persistence is optional `lambdaforge[estimator-persistence]`: `save(path)`,
-`inspect_file(path)` and `load(path, trusted_types=reviewed_types)` use skops, never pickle.
-Review the exact unknown types first; do not blindly trust attacker-provided lists. Checkpoint
-and output files remain owned by native Work services. This extra is not installed automatically.
-Backend version compatibility and artifact trust remain explicit operator responsibilities;
-see [sklearn persistence](https://scikit-learn.org/stable/model_persistence.html).
-
-### CPU reference and distribution to a visual client
-
-Copy `visual_research.py`, `visual_prepare.yaml`, `visual_train.yaml`, `visual_search.yaml`
-from the shipped examples into a new disposable, installed/importable Python project. Change
-`run` module names only if needed. From that project:
-
-```sh
-python visual_research.py raw                 # synthetic CSV + JSON, refuses existing directory
-lf run visual_prepare.yaml                    # native ETL Work + atomic visual-demo@1
-lf run visual_train.yaml                      # exact field/activation sweep
-lf run visual_search.yaml                     # same operations, native adaptive planner
-```
-
-The two-input model binds numeric NPZ features plus a JSON sidecar; an optional field carries a
-default/presence mask, targets stay out of inputs, and train-only scaler state/previews are native
-artifacts. `use_context` and activation are selectable through the existing design mechanism.
-The example is CPU/synthetic; it does not alter a consumer project or contact clusters.
-
-Build from the **actual working tree**, including new package files, not its HEAD alone:
-
-```sh
-python tools/build_operation_catalog.py
-python tools/build_scientific_wheel.py /absolute/new/output-directory
-```
-
-The builder uses installed setuptools/wheel offline, verifies catalog freshness, fixes
-SOURCE_DATE_EPOCH/PYTHONHASHSEED and writes `build-receipt.json`: framework version, actual HEAD,
-dirty flag, wheel SHA-256, packaged-content SHA-256 and member hashes. Use an empty directory;
-two builds of unchanged content with the same epoch must have the same wheel hash. No dependency
-installation or editable payload is performed by the builder. The version remains 0.19.0 until
-an explicit release; content identity, HEAD and release version are not interchangeable.
-Install this wheel into the client's reviewed runtime/bundle, pin its exact SHA-256, run
-catalog/CPU integration checks there, then rebuild the client payload through its own packaging
-process. An older 0.17.1 bundle does not acquire these APIs by opening this checkout. This task
-does not change SimpleAIStudio or claim its UI integration shipped. Unknown schema major versions
-must fail; no silent migration/fallback to guessed ports is supported.
-
-<a id="guide-tabular-connectors"></a>
-
-## Incremental tables, SQL and preview effects
-
-This is an additive extension of `operation-catalog-v1`; defaults for existing CSV readers remain
-comma + one header row + UTF-8 + string values. The client still generates ordinary Python/Work,
-not a LambdaForge node interpreter. `lf catalog --kind etl --json` discovers installed operations
-without importing optional database backends, opening sources, downloading datasets or training.
-
-### Delimited files and column types
-
-```python
-from lambdaforge.etl import ReadRecords, WriteRecords, PreviewBudget, PreviewSession
-from lambdaforge.etl.tables import Column, TableSchema
-
-schema = TableSchema([
-    Column("id"),
-    Column("amount", "number", nullable=True, null_values=("", "NA")),
-    Column("measured_at", "datetime", date_format="%Y-%m-%d", timezone="UTC"),
-], keys=["id"])
-reader = ReadRecords("csv", csv={"delimiter": ";", "decimal": ",", "bom": "strip"},
-                     schema=schema.to_dict(), columns=["id", "amount"], max_rows=50)
-for row in reader.iter_records(source):
-    consume(row)                              # close abandoned generators explicitly
-preview = reader.preview(source, budget=PreviewBudget(max_rows=10, max_bytes=64_000))
-```
-
-`csv` is a `CsvOptions` mapping: delimiter, header_rows, columns, encoding, bom
-(`preserve|strip|error`), quotechar/escapechar (null disables quoting/escaping), doublequote,
-comment, skip_rows, decimal and parse_errors (`error|skip`). TSV selects tab by default. Header
-rows are records; the **last** header row supplies names, or explicit names override them.
-Headerless input requires names. `skip_rows` counts initial physical lines, comments are skipped
-only at record boundaries, and quoted multiline values are not corrupted by comment handling.
-Blank physical records are ignored, matching native DictReader defaults. Duplicate/empty names,
-wrong widths and invalid encoding fail explicitly; skipped malformed records are diagnosed in
-bounded preview diagnostics. Conversion failures use each column's independent policy.
-
-The reader's `columns` projection and `max_rows` are enforced while reading; it does not decode
-the entire file before selecting rows. `__call__` keeps the historical materialized return and
-internal `path` selection, with an explicit retained-memory guard. `iter_records`/`preview`
-require CSV/TSV without an internal path. Whole JSON is not falsely advertised as incremental.
-`compression="gzip"` reads delimited streams with decoded byte/record bounds. No extension-based
-compression guessing; NPZ has its own numeric reader. Python CSV's native field-size bound also
-applies; this API never changes that process-global setting behind other readers.
-
-`WriteRecords("csv"|"tsv", csv=...)` uses the same delimiter/columns/encoding/quote/escape/decimal
-settings, header_rows 0 or 1 and explicit `write_bom=True` when desired. Reader-only skipping,
-comments, multi-header and error-skipping options are rejected by writers. No overwrite, raw
-source deletion or implicit publication; use a native managed staging/checkpoint/output path.
-The row iterator is written progressively. NPY/NPZ/JSON default writing is unchanged.
-
-`table-schema-v1` is a portable scalar column contract; see
-[`examples/table-schema.json`](../examples/table-schema.json) and installed
-`schemas/table-schema-v1.json`. Types are string/integer/number/boolean/datetime/json, with
-nullable, null_values, invalid (`error|null`), categories, date_format and timezone.
-No guessing from a preview. Empty strings become null only if declared; fractions cannot silently
-truncate to integers. Invalid-to-null requires nullable. Dates use explicit formatting/ISO and a
-timezone for naive values; ambiguous/nonexistent local times are refused. Structured arrays and
-geometry are not flattened into scalar columns. `TableSchema.convert` preserves extra fields;
-`keys` describe nonnullable key columns, while `FromRows`/SQL writers enforce key uniqueness.
-
-Ordinary callable transformations:
-
-| Operation | Contract |
-| --- | --- |
-| `CastTable(schema)` | Declared conversions; cannot rewrite id, partitions or provenance. |
-| `FillNulls(values)` | Explicit constant fill, **not** a fitted imputer; protected fields unchanged. |
-| `FilterTable(predicate, keep=True)` | Scalar eq/ne/lt/le/gt/ge/in/is_null/not_null, bounded all/any/not; no eval. Null comparisons are false except explicit null operators; `not` is ordinary Boolean negation. |
-| `SelectTable(columns, drop=(), rename=None)` | Project/drop/rename, automatically retaining protected fields; collisions fail. |
-| `SortTable(by, descending=False, nulls="last")` | Stable bounded materialization, explicit null order, not an external/streaming sort. |
-| `DeduplicateTable(keys, keep="first")` | Explicit first/last; refuses merging different id/partition/provenance evidence. |
-| `AggregateTable(by, aggregations, identity="derive")` | New deterministic group IDs and full bounded member-ID lineage; partition labels are part of grouping. Count/sum/mean/min/max; null values excluded, never zeros. |
-| `ConcatTables()` | Exact column sets, duplicate identified rows rejected, not implicit schema union. |
-| `FromRows(schema)` | Explicit portable rows, declared keys/conversions; bounded materialization. |
-
-The `identity="derive"` aggregation argument is required, not an implicit rewrite of input IDs.
-Example predicate: `{"all": [{"column": "amount", "op": "not_null"},
-{"column": "amount", "op": "gt", "value": 0}]}`. Example aggregation:
-`{"mean_amount": {"column": "amount", "op": "mean"}}`. Stateful/materializing operations
-default to 10,000 rows and 8 MiB guards; overflow fails rather than sampling silently. Pure
-streaming transforms consume their supplied iterator; generated Python should pass bounded
-sources/check cancellation. `TrainStandardizer` remains train-only/fold-scoped. Calibration
-components use their **held-out calibration** contract, not test or training fit.
-
-### Shared preview budget and temporary staging
-
-```python
-from lambdaforge.etl import PreviewArray
-
-budget = PreviewBudget(max_rows=20, max_bytes=1_048_576, max_seconds=5,
-                       max_memory=8_388_608, max_files=4, cancelled=stop_requested)
-session = PreviewSession([approved_input_root], budget)
-table = session.records(reader, source)
-array = session.array(PreviewArray("npz", key="features"), array_source)
-with session.staging_directory() as scratch:
-    # If the generated recipe explicitly needs temporary output, never a publication.
-    inspect_temporary(scratch)
-```
-
-One budget covers rows, encoded/decoded bytes actually read, source count, deadline and retained
-preview allocations across calls. No symlinks/traversal/out-of-root paths. `table-preview-v1` and
-`array-preview-v1` report **prefix**, complete (conservative false when a row ceiling was reached),
-provenance/row ordinals or source line ranges, effective counters and `content_identity=null`.
-A prefix hash is not a file/dataset identity. No statistical estimates are manufactured.
-
-NPY uses read-only mmap for selected first-axis rows; NPZ streams only one selected C-order array
-prefix, bounding decoded data rather than trusting compressed size. Header dtype/shape and full
-decoded extent are reported; object/structured dtype and Fortran-order multi-axis NPZ are refused.
-Fortran NPY works via mmap. These reads do not verify unread asset bytes: immutable dataset
-verification/materialization remains native DatasetService's responsibility, not a GUI shortcut.
-No remote dataset is downloaded merely to discover its operation descriptor.
-
-Reader-level prefix I/O is separate from native Work input sealing: a typed `{file: ...}`
-Work input still undergoes exact content fingerprinting before execution, which may read all
-its bytes. Preview utilities do not waive that identity check. A visual client must scope
-its separate preview access appropriately and must not claim full Work launch is prefix-only.
-
-These are cooperative limits, **not an OS RSS sandbox**. Returned row object sizes and decoded
-chunks are guarded; parsers/drivers allocate some objects before checks. Blocking filesystem,
-DNS, database and native calls need their provider timeout. In particular, PostgreSQL may return
-a large single value before a Python guard, and Python 3.10 SQLite has no `setlimit`; Python
-3.11+ additionally caps SQLite value length before retrieval. Projection/small chunks and
-resource-limited Work execution are still required for adversarial inputs. Close partial
-iterators; context exits close files/cursors and rollback reads. Temporary scopes remove only
-their own scratch tree, also after failure. They are not a plugin isolation or code permission system.
-
-### SQL, mutable sources and deliberate writes
-
-SQLite uses the standard library; PostgreSQL is lazy optional `lambdaforge[sql-postgresql]`
-(Psycopg 3). No auto-install or network call during construction/discovery.
-
-```python
-from lambdaforge.etl import ReadSQL
-
-sqlite = ReadSQL("sqlite", file="source.sqlite", table="measurements",
-                 columns=["id", "amount"], order_by=["id"], chunk_size=100)
-rows = sqlite.iter_records(budget=PreviewBudget(max_rows=1000))
-postgres = ReadSQL("postgresql", credential="env:PROJECT_DB", table="measurements",
-                   columns=["id", "amount"], order_by=["id"], sslmode="verify-full")
-# Explicit operator network authority; no controller credential forwarding.
-remote_preview = PreviewSession([approved_input_root], allow_network=True).sql(postgres)
-```
-
-The credential reference resolves through CredentialService on the execution host to a JSON
-object with host/port/dbname/user/password/sslrootcert as needed. Do not write that secret JSON
-into YAML, operation metadata or logs. Non-reference connection values and disabled TLS are
-rejected. Connect/statement timeouts are explicit. SSL defaults to verify-full; require/verify-ca
-are explicit weaker policies, not silently selected fallbacks. Driver errors are redacted without
-chained DSN/password exceptions. Use a database role restricted to the intended read/write scope.
-
-Choose **query OR table**. Table/column/order identifiers are validated simple unqualified names
-and quoted; schema-qualified/complex expressions require authored query text, not identifier
-interpolation. Bind parameters separately: SQLite `?`/`:name`, PostgreSQL `%s`/`%(name)s`.
-There is no raw-string substitution. Query owns projection/order. Output aliases must be unique.
-SQLite opens an existing database mode=ro and an authorizer refuses DDL/mutation/extension
-loading; PostgreSQL uses a read-only repeatable-read transaction and server cursor. Both fetch
-bounded chunks. SQLite progress checks cancellation/deadline. PostgreSQL blocked statements use
-statement_timeout; cancellation is checked between calls. These are not arbitrary-SQL sandboxes:
-server functions may have external effects, so database credentials/query authors need trust.
-
-Each iterator sees one read transaction, not a reusable cross-run snapshot. Preview records backend,
-isolation, authored-query fingerprint and the exact **observed prefix** hash separately. A mutable
-database returning different content is not the same scientific input because the SQL text stayed
-constant. For reproducible training, materialize exact selected rows to managed checkpoint/staging,
-retain extraction recipe/dependency provenance and publish with `Work.outputs.dataset`; then use
-the immutable typed Dataset input. Do not expose a query hash as a scientific dataset identity.
-
-`WriteSQL(dialect, table, schema, ..., mode="insert"|"upsert"|"replace", create=False)` accepts
-only declared table writes. Existing SQLite files are required; it never silently creates a
-database path. TableSchema keys are mandatory; duplicate input keys fail. Upsert uses the actual
-database unique constraint and is idempotent on those keys. Replace deletes **rows**, not tables.
-DDL to create a declared table needs separate authorization. All rows/DDL are one transaction;
-conversion/schema/key/budget/cancellation failure rolls everything back. No automatic retries.
-JSON columns require an explicit future backend adapter; no silent string flattening.
-
-```python
-from lambdaforge.etl import WriteSQL, SQLWritePolicy
-
-# Created only by trusted operator/session code after human review, not from a node boolean.
-authorization = SQLWritePolicy(allow_insert=True, allow_update=True)
-writer = WriteSQL("sqlite", "measurements", schema.to_dict(), file="target.sqlite", mode="upsert")
-receipt = writer(validated_rows, policy=authorization)
-```
-
-`SQLWritePolicy` is an explicit API trust boundary, not a sandbox against unrestricted Python.
-The client must keep authorization operator-owned. A preview session refuses writers and never
-publishes, deletes/replaces external data or performs DDL. PostgreSQL tests against a real ephemeral
-TLS instance are opt-in via `LAMBDAFORGE_TEST_EPHEMERAL_PG_REF`; absent it, tests skip without
-contacting any database. SQLite transaction/rollback/snapshot behavior is covered by local fixtures.
-Other dialects are unsupported: adding one requires a mature DB-API backend adapter with read-only,
-snapshot, placeholder, timeout, identifier, transaction and evidence tests, not a renamed command.
-References: [SQLite Python](https://docs.python.org/3/library/sqlite3.html),
-[Psycopg transaction characteristics](https://www.psycopg.org/psycopg3/docs/basic/transactions.html).
-
-### Effects, structured models and provider configuration
-
-Descriptors now include `operation-effects-v1`: read-data/read-metadata, network (conditional for
-SQL), learn-state, instance-state, write-cache, write-staging, modify-external-source and conditional
-DDL. `preview.supported` declares a specific native bounded entrypoint, not blanket permission.
-Plugins have preview disabled by default even with metadata; native PreviewSession never invokes
-arbitrary plugin/subclass code. `ContractError.to_dict()` includes a stable translation_key plus
-code/message/details. Consumers translate codes without parsing exception text.
-
-`OperationCatalog.validate_descriptor(ID)` imports only the selected class and compares constructor
-names/defaults/required fields, advertised method ports and abstract/concrete status with installed
-signatures. It never constructs modules or proves general tensor equations. `audit(kind="model")`
-is metadata-only and separates abstract, declared-structure and signature-only components.
-The inspected inventory has 93 model descriptors: 1 abstract, 15 with declared output structures
-and 77 signature-only; declared structure alone is **not** full composability proof. Existing
-models are reused, not duplicated. Ensembles explicitly retain supplied modules/share weights,
-multitask returns named tensors, mixtures expose expert outputs and still evaluate all experts
-under top-k, NeuralODE declares dynamics(t,y), trajectory/state shape and fixed-step semantics,
-and uncertainty/calibration declares held-out mutable fit state and structured output.
-
-Discover schemas with `ConfigurationSchemas.schema("work"|"cluster")` or
-`lf config schema --kind cluster --json` (default remains Work). The installed
-`cluster-profile-v1.json` contains current native policy fields, options/conditions/defaults,
-unit annotations and secret references; `resolve_cluster(name, mapping)` uses schema checking
-then the **same ClusterProfile normalizer**, exposing effective defaults without connecting or
-claiming resources. Cross-field/ownership restrictions still belong to native validation.
-Work schema remains static authoring guidance; selected Work.run signatures require the existing
-native authorized Python validation. No second YAML normalization engine.
-
-Synthetic fixtures cover `command_prefix: [gpu]` → `gpu executable args`, `[gpu, exec]` and other
-explicit argv wrappers with declared visibility probes. Neither prefix implies a protocol or a
-free physical GPU grant. Existing process/SLURM services own submit/receipt/identity, inventory,
-logs, cancel and declared pause/resume capabilities. Bare claim/release argv remains refused
-without Job-owned reservation proof; sibling/manual allocations are protected. There is **no new
-arbitrary scheduler backend** or repurposed SLURM parser. A new provider would need the complete
-native Scheduler/ownership contract and recovery tests, not an sbatch replacement.
-
-Migration: all changes are additive; old CSV defaults and scientific identities are preserved,
-new table/effects/preview schemas are versioned. Additional machine-readable tensor equations,
-Parquet/Arrow codecs and other SQL dialects remain explicit follow-ups, not advertised endpoints.
-The native [table preview Work](../examples/tabular_preview.py) and
-[YAML](../examples/tabular_preview.yaml) are a CPU reference alongside the existing full
-ETL→dataset→model→sweep/HPO example. Build the working-tree wheel as above, first regenerating
-both `tools/build_operation_catalog.py` and `tools/build_cluster_schema.py`; builder freshness
-checks include both installed contracts. The wheel receipt pins actual packaged bytes/HEAD/dirty
-state without claiming the client's application bundle was updated.
-
-Dataset metadata reads (`inspect`, `member`, `members`, `summary`) use the configured
-bootstrap Python with isolated standard-library file reads. They do not activate or
-install the managed scientific environment, claim a GPU, or import a target-side
-LambdaForge package. The controller validates manifests with `DatasetArtifact` and
-streams index lines through `DatasetIndex`; pagination, partitions and sample identity
-retain the native contract. Manifests are limited to 4 MiB, index chunks to 128 KiB and
-individual index rows to 1 MiB. A changed file generation, symbolic path or transfer
-failure aborts observation rather than proving absence. Dataset asset checksums and
-mutating/verification operations retain their existing policies.

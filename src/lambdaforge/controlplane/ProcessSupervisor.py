@@ -19,7 +19,7 @@ from lambdaforge.controlplane.jobs import JobState
 from lambdaforge.controlplane.ProcessIdentity import ProcessIdentity
 from lambdaforge.controlplane.ResearchWork import study_overview
 from lambdaforge.runtime.CrossProcessFileLock import CrossProcessFileLock
-from lambdaforge.training.orchestration.ProcessGuard import ProcessGuard
+from lambdaforge.runtime.ProcessGuard import ProcessGuard
 
 
 class ProcessSupervisor:

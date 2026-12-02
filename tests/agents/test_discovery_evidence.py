@@ -1,6 +1,7 @@
 """Static discovery and lazy domain parity, with no cluster/scientific byte downloads."""
 
 import sys
+from importlib.util import find_spec
 from pathlib import Path
 
 import pytest
@@ -17,17 +18,27 @@ def service(tmp_path: Path):
 
 def test_all_public_model_contracts_resolve_without_optional_backend_import(service):
     prior = set(sys.modules)
-    catalog = service.list_model_catalog(limit=100)
-    assert catalog.status == "ok"
-    assert catalog.data["next_offset"] is None
-    for row in catalog.data["items"]:
-        response = service.get_model_contract(row["name"])
-        assert response.status == "ok", (row["name"], response.error)
-        assert response.data["backend_imported"] is False
-        assert response.data["public_api"] == row["public_api"]
+    offset = 0
+    identifiers = set()
+    while offset is not None:
+        catalog = service.list_model_catalog(limit=100, offset=offset)
+        assert catalog.status == "ok"
+        for row in catalog.data["items"]:
+            identifier = row["id"]
+            assert identifier not in identifiers
+            identifiers.add(identifier)
+            response = service.get_model_contract(identifier)
+            assert response.status == "ok", (identifier, response.error)
+            assert response.data["backend_imported"] is False
+            assert response.data["provider"] == row["provider"] == "lambdamodels"
+            assert response.data["config_schema"]
+        offset = catalog.data["next_offset"]
     assert "torch" not in set(sys.modules) - prior
-    model = service.get_model_contract("MLP").data
-    assert model["declared_methods"] and model["documentation"]
+    if find_spec("lambdamodels") is None:
+        assert not identifiers
+        assert service.get_model_contract("MLP").status == "error"
+    else:
+        assert identifiers and service.get_model_contract("MLP").status == "ok"
     assert service.get_model_contract("../../private").status == "error"
     assert service.get_model_contract("DefinitelyNotAModel").status == "error"
 

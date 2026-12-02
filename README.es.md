@@ -8,18 +8,17 @@ remota, recursos, reintentos, métricas, artefactos, datasets, procedencia, resu
 
 [Salud operativa y recuperación](docs/MANUAL.es.md#guide-operational-reliability): `lf health`, incidentes
 persistentes, `lf monitor` independiente, SMTP opcional y retry con YAML trasladado (`--config`).
-**Operational health…** en consola usa los mismos servicios; running en caché no demuestra
-procesos vivos. La guía incluye emergencias y límites Fleet todavía pendientes.
+Un estado running en caché no demuestra que los procesos sigan vivos. La guía incluye emergencias y límites Fleet todavía pendientes.
 La política de checkpoints es optativa; el preview distingue bytes registrados de continuación del
 consumidor. Sondas concurrentes mantienen última vista sin fingir frescura.
-`lf jobs recovery JOB --json` y **Recovery history** del Study muestran peticiones/eventos guardados
+`lf jobs recovery JOB --json` muestra peticiones/eventos guardados
 y paginados, incluso sin conexión. Los rechazos quedan auditados aunque no se cree un nuevo Job.
 
 ## Índice
 
 La [integración de agentes](docs/MANUAL.es.md#guide-integration) añade fachada Python fijada al proyecto,
 MCP stdio opcional, 24 Skills empaquetadas y memoria Markdown. `lf init --agents portable
---knowledge markdown` prepara consumidores; **Agents / knowledge…** utiliza los mismos servicios.
+--knowledge markdown` prepara consumidores.
 Ya incluye aprobación humana local de notas, dependencias opcionales y HTTP loopback emparejado;
 la cancelación de un Job exacto exige OPERATE y revisión humana separada. Envío/recovery/borrado
 como agente y otros requisitos de la reforma siguen explícitamente pendientes.
@@ -32,12 +31,11 @@ predictivas/descriptivas/formales, con compatibilidad y fronteras de ingeniería
 2. [Primer Work](#primer-work)
 3. [Servicios y operación](#servicios-y-operación)
 4. [Infraestructura científica gestionada](#infraestructura-científica-gestionada)
-5. [Clustering](#clustering)
-6. [Modelos neuronales reutilizables](#modelos-neuronales-reutilizables)
-7. [Composición y experimentos adaptativos](#composición-y-experimentos-adaptativos)
-8. [Observación y operación](#observación-y-operación)
-9. [Análisis de estudios](#análisis-de-estudios)
-10. [Consola de investigación](#consola-de-investigación)
+5. [Aprendizaje y modelos](#aprendizaje-y-modelos)
+6. [Composición y experimentos adaptativos](#composición-y-experimentos-adaptativos)
+7. [Observación y operación](#observación-y-operación)
+8. [Análisis de estudios](#análisis-de-estudios)
+9. [Clientes públicos](#clientes-públicos)
 
 ## Instalación
 
@@ -67,7 +65,7 @@ lf help clusters add
 `lf fleets list/show/offers` inspecciona flotas operacionales; `drain/disable/enable` hace preview
 y requiere `--apply` para guardar cambios de catálogo. `lf run CONFIG --on-fleet NAME` lanza
 asíncronamente un Study adaptativo nuevo/fixed/repetido/pareado automático coordinado, con coordinador local y
-Jobs managed preparados por miembro. Run Work ofrece los mismos destinos Fleet. Las allocations
+Jobs managed preparados por miembro. Las allocations
 propias proporcionan offers baseline CPU/GPU con caducidad y equivalencia exacta; un único planner
 y análisis final. Logs/curvas vivos y artifacts finalizados conservan su host; cancelación semántica
 abarca toda la familia propia. Streams nativos ordenados y poda central dirigida soportan HPO
@@ -76,13 +74,7 @@ adopción, expansión en vivo y export distribuido siguen bloqueados. Consulta
 [estado y fronteras probadas](docs/MANUAL.es.md#guide-coordinated-studies). Envíos independientes siguen siendo
 Studies separados, no HPO compartido.
 
-Ejecuta `lf` sin argumentos en una terminal interactiva para abrir la Consola de investigación. Su
-pantalla Clusters crea y edita perfiles con ayuda contextual, credenciales seguras y pasos
-explícitos de test, bootstrap y doctor. Los scripts siguen usando directamente
-`lf clusters add/set/unset/credentials/test`. Con entrada/salida redirigida, o con `lf --json` sin
-comando, se imprime la ayuda y nunca se intenta abrir una aplicación a pantalla completa. Las
-entradas antiguas `lf top`, `lf clusters setup` y `lf clusters modify` se retiraron en 0.14 para
-mantener una sola interfaz interactiva.
+Usa `lf --help` para descubrir comandos. `lf clusters add/set/unset/credentials/test` gestiona perfiles y credenciales, y `lf overview --json` consulta su estado.
 
 Un proyecto que además necesite ejecutables nativos los declara una sola vez; los proyectos solo
 pip no necesitan Conda ni configuración adicional:
@@ -117,15 +109,14 @@ sin Python y localizar datos instalados con `runtime.resource(relativa)`. Consul
 ## Primer Work
 
 Para ejecución nocturna secuencial usa `lf run experiments/a.yaml --on gpu --queue` y añade B/C
-igual. Consulta `lf queue --on gpu` o marca **Queue after earlier Jobs** en **Run Work**. Tras
-preparar los Jobs, la cola avanza en el cluster sin consola abierta; mantén conectado el PC hasta
+igual. Consulta `lf queue --on gpu`. Tras
+preparar los Jobs, la cola avanza en el cluster; mantén conectado el PC hasta
 que estén en `queued`/`running` del proveedor. Consulta
 [colas de ejecución](docs/MANUAL.es.md#guide-execution-queues).
 
 ```python
 from pathlib import Path
 import lambdaforge as lf
-
 
 class Resumir(lf.Work):
     def run(self, fuente: Path, limite: int = 100) -> dict[str, int]:
@@ -187,7 +178,7 @@ investigador. Para cientos de GB/TB es preferible un dataset gestionado: verific
 lee todos los bytes, mientras el dataset aporta identidad y placements reutilizables.
 
 Los envíos son asíncronos tanto en local como en remoto: la terminal vuelve tras crear un Job
-durable que puede seguirse con la Consola o `lf logs`. `--wait-for-submit` espera expresamente a la
+durable que puede seguirse con `lf logs`. `--wait-for-submit` espera expresamente a la
 preparación y al scheduler, no al cálculo científico; `--dry-run` sigue siendo directo y sin efectos.
 
 ## Servicios y operación
@@ -230,11 +221,11 @@ usa `self.resume_map(..., key=...)`; la forma antigua `map(..., key=...)` sigue 
 ## Infraestructura científica gestionada
 
 Los estudios adaptativos conservan su configuración científica al margen de la lista de acciones
-recientes. Consola e informes mantienen margen práctico, escalas log y dominios condicionales.
+recientes. Los informes mantienen margen práctico, escalas log y dominios condicionales.
 El ruido de seeds sigue siendo provisional con un único candidato repetido; las seeds compartidas
 compiten con probes de parámetros/interacciones por evidencia útil por coste. El predictor conserva
 picos NVML muestreados completos sin llamarlos exactos y las tasas de progreso permiten aprender
-cuándo más Runs en una GPU mejoran el throughput agregado. Consola e HTML explican el soporte de
+cuándo más Runs en una GPU mejoran el throughput agregado. El informe HTML explica el soporte de
 estabilidad y calibración. Véase [la guía de política de estudios](docs/MANUAL.es.md#7-secuencia-paralelismo-seeds-y-búsqueda).
 
 Hay tres almacenamientos con responsabilidades diferentes:
@@ -338,45 +329,9 @@ capturan de forma acotada, los límites de threads solo afectan al hijo y una sa
 produce un error claro. La ruta y la versión consultada se registran una sola vez en
 `environment.json`.
 
-## Clustering
+## Aprendizaje y modelos
 
-```bash
-python -m pip install "lambdaforge[clustering]==0.19.0"
-```
-
-```python
-import lambdaforge as lf
-
-resultado = lf.clustering.HDBSCAN(
-    min_cluster_size=20,
-    min_samples=5,
-    distance="euclidean",
-    threads=8,
-).cluster(features)
-```
-
-`KMeans`, `MiniBatchKMeans`, `DBSCAN`, `HDBSCAN` y `Agglomerative` comparten
-`Clusterer.cluster(X) -> ClusteringResult`. Admiten matrices finitas `[N, F]` de NumPy o tensores
-PyTorch que se separan del grafo y pasan a CPU. Las etiquetas, número de clusters, ruido y
-diagnóstico tienen la misma forma; centros, inercia y probabilidades aparecen solo si existen.
-Scikit-learn >=1.3 es una dependencia opcional y se carga únicamente al ejecutar clustering.
-
-Las restricciones científicas no se ocultan: KMeans es euclídeo, Ward exige distancia euclídea y
-los demás algoritmos declaran sus métricas. Un `lambdaforge.nn.distances.Distance` existente se
-convierte en matriz precalculada solo cuando el algoritmo puede consumirla y después de comprobar
-un límite explícito de memoria O(N²). LambdaForge no normaliza, imputa, aplica PCA ni decide qué
-estabilidad es aceptable. `adjusted_rand_index`, `silhouette_score` y `stability` calculan evidencia,
-no una política científica.
-
-## Modelos neuronales reutilizables
-
-No falta una familia básica MLP/GNN: `lambdaforge.nn.models` ya ofrece MLP/CNN; GCN, GAT/GATv2,
-GIN, GraphSAGE, PNA, RGCN, graph transformer, EGNN y tensor-field networks; RNN/GRU/LSTM, TCN,
-Transformer y Conformer; DeepSets/SetTransformer; modelos tabulares; ResNet, U-Net, MobileNet,
-ConvNeXt, ViT y FPN; composiciones, generativos y modelos científicos como ODE/CDE, DeepONet, FNO
-y SIREN. Losses, métricas, activaciones, normalizaciones, pooling, distancias, kernels e
-incertidumbre viven en los namespaces correspondientes. El manual contiene el mapa completo. No se
-añade una clase vaga `GNN`: topología, agregación y equivariancia son decisiones científicas.
+Declara LambdaTrain y LambdaModels en el proyecto consumidor si el Work los necesita. `lambdaforge.integrations.lambdatrain.LambdaTrainWork` ejecuta un procedimiento LambdaTrain con los datasets gestionados, checkpoints, telemetría y recursos del Work. El puente opcional `lambdaforge.integrations.lambdamodels` ofrece descripciones de componentes, validación de esquema y lectura/escritura de artefactos. Usa las APIs públicas de esos paquetes para modelos, entrenamiento, clustering y evaluación. Un Work Python ordinario puede ejecutarse sin ambos paquetes.
 
 ## Composición y experimentos adaptativos
 
@@ -490,7 +445,7 @@ ese presupuesto acumulativo. Los espacios numéricos usan el GP multi-fidelidad 
 mixtos conservan la fidelidad normalizada en el GP conjunto y el fallback k-NN pondera evidencia de
 rung exacto. Nunca se etiqueta como presupuesto completo una media de fidelidades heterogéneas.
 Los paneles por parámetro son explicaciones marginales, no el modelo que decide. Solo aparecen en
-la Consola los Trials ya propuestos. La arquitectura es un surrogate sensible a fidelidad más un
+los Trials ya propuestos en el resumen del Study. La arquitectura es un surrogate sensible a fidelidad más un
 scheduler externo sensible a coste, no una supuesta adquisición bayesiana multi-fidelidad universal
 para todo espacio mixto/condicional.
 
@@ -510,7 +465,7 @@ Existen `weighted_mean`, `geometric` y `chebyshev`. Los pesos se normalizan una 
 fuera del rango se recortan. Todos los componentes deben registrarse en el mismo `step` entero:
 LambdaForge nunca mezcla mejores épocas distintas ni últimos valores independientes. Esa utilidad
 gobierna propuestas, seeds, pruning, fidelidad, confirmación y ranking. Los componentes crudos
-siguen visibles y la Consola marca el frente Pareto no dominado solo como diagnóstico.
+siguen visibles y el análisis marca el frente Pareto no dominado solo como diagnóstico.
 
 Si una utilidad alta puede resultar engañosa
 por sí solo, declara guardas de resultado explícitas en vez de esperar que LambdaForge adivine qué
@@ -785,14 +740,14 @@ honesta en vez de crear un bucle infinito.
 `self.metrics.log("val_auprc", valor, step=epoch)` permite pruning basado en probabilidad. Una
 tendencia local proyecta cada curva más allá del step común y solo solicita parada cuando la
 competitividad práctica cae bajo el umbral, protegiendo mejor arranques lentos que eliminar una
-fracción inferior fija. `LightningRunner` enlaza automáticamente la métrica y la parada. Un loop
+fracción inferior fija. `LambdaTrainWork` enlaza automáticamente la métrica y la parada. Un loop
 propio debe registrar `step=` y retornar en un checkpoint seguro al detectar `self.stop_requested`.
 Con una métrica solo final se adaptan seeds, pero no puede pararse el entreno actual.
 
 Para entrenos reanudables y acumulativos, `fidelity` evita conceder a todos los candidatos el
 presupuesto completo de epochs. La unidad la define el Work: LambdaForge nunca supone que un entero
 arbitrario signifique epochs. El Work recibe `self.fidelity` y debe guardar checkpoint al llegar a
-`target` y continuar desde `current`; `LightningRunner` limita `max_epochs` y gestiona `last.ckpt`
+`target` y continuar desde `current`; `LambdaTrainWork` limita `max_epochs` y gestiona `last.ckpt`
 automáticamente:
 
 ```yaml
@@ -891,7 +846,7 @@ análisis antiguos, por lo que un Work remoto ya activo obtiene la vista nueva s
 Study vivo no necesita un resultado final de Execution: su snapshot HPO persistido aporta filas de
 parámetros, respuesta/soporte observados y confianza numérica y textual hasta que lo sustituye el
 análisis final. La
-consola muestra además las guardas explícitas y candidatos no factibles.
+vista JSON muestra además las guardas explícitas y candidatos no factibles.
 Automatización recibe puntos de respuesta, matriz de relaciones y acciones en
 `work.items[].study.hpo_analysis`, `.controller` y `.surrogate_belief`.
 
@@ -917,13 +872,9 @@ de threshold pertenece al protocolo de evaluación del Work y debe ser comparabl
 
 No es necesario leer un único stream mezclado cuando hay entrenos concurrentes. Un estudio no es
 un tipo especial de Work: cualquier Work normal con `search` o varias `seeds` queda marcado
-durante la validación local, por lo que la Consola abre su vista de estudio mientras continúa
+durante la validación local, por lo que `lf overview --json` identifica el Study mientras continúa
 la preparación remota. Permite avanzar como `Work → Trial (combinación de parámetros) → Run de seed → panel
-vivo`. La pantalla de Trial distingue combinaciones pendientes, activas, promocionadas, eliminadas
-o terminadas. Cada Run muestra la GPU asignada, sus parámetros y log aislado, los actualiza
-automáticamente y dibuja
-curvas acotadas junto con las últimas métricas, tiempo de época y tiempo de validación.
-`LightningRunner` publica automáticamente sus métricas escalares de callback y esos tiempos. Un
+vivo`. Usa `lf show WORK --json` para listar Trials y `lf show WORK --run CLAVE --json` para consultar la Run exacta. `LambdaTrainWork` publica automáticamente sus métricas escalares de callback y esos tiempos. Un
 loop propio usa la API genérica:
 
 Un Work de preprocesado, un workflow con varios pasos o un Work que usa `self.map()` sigue siendo
@@ -995,7 +946,7 @@ y RSS/PSS/USS. Véanse las garantías, limitaciones y trabajo aún pendiente en
 ## Observación y operación
 
 ```bash
-lf                          # Consola de investigación interactiva
+lf --help                   # Comandos de la CLI
 lf overview --json
 lf show WORK
 lf logs WORK --follow
@@ -1011,15 +962,13 @@ lf clean                    # vista previa de limpieza segura
 ```
 
 Para recuperar un Study fallido, cancelado o con timeout (adaptativo, seeds repetidas o sweep fijo),
-ábrelo en la consola y pulsa
-**Resume Study…**, o ejecuta `lf retry STUDY` desde el proyecto original. Se prepara un nuevo Job
+ejecuta `lf retry STUDY` desde el proyecto original. Se prepara un nuevo Job
 en el mismo clúster con el código actual y se reconecta a la Execution exacta: conserva resultados
 válidos, podas, candidatos, seeds asignadas y decisiones. Las Runs fallidas o interrumpidas crean
 otro Attempt: un checkpoint compatible activa `self.resuming`; sin checkpoint esa Run empieza de
 nuevo. Las Runs completadas y las podadas por rendimiento no se repiten. Los presupuestos de tiempo
 y Runs ya gastados siguen gastados: retry no concede presupuesto extra.
-El nuevo Job conserva el namespace de seeds original aunque cambie la ruta de staging. Logs y
-Resume Study apuntan al Job del último intento; Trials/Runs anteriores siguen visibles hasta que
+El nuevo Job conserva el namespace de seeds original aunque cambie la ruta de staging. `lf logs STUDY` apunta al Job del último intento; Trials/Runs anteriores siguen visibles hasta que
 el nuevo worker publique telemetría. Cambios reales de configuración/entradas/seeds se rechazan.
 Para diseños repetidos/fijos, `lf retry STUDY --dry-run --json` lista Runs reutilizadas,
 reintentadas y pendientes de primer envío. Con nueve seeds correctas y una fallida se reutilizan
@@ -1027,21 +976,20 @@ nueve Runs y solo se crea otro Attempt de la fallida. No requieren estado de con
 se usan registros propios de diseño y Attempts. Continuar desde una época exige soporte en el Work.
 
 La recuperación de Studies permite revisar cambios de `execution.max_parallel`/`runs_per_gpu`
-con aprobación separada `--accept-operational-changes` (también en **Resume Study…**), conservando
+con aprobación separada `--accept-operational-changes`, conservando
 Execution, Runs exitosos, política científica y presupuesto gastado. Los campos omitidos heredan
 los últimos valores aprobados; valores explícitos/`auto` se revisan de nuevo. Véase el
 [contrato de concurrencia](docs/MANUAL.es.md#cambios-revisados-de-concurrencia-al-recuperar-studies).
 
 En un Work único sin seeds, el autor puede declarar guardas enteras de asignación que solo aumenten
 con `Work.recovery_allocation_guards` y `RecoveryAllocationGuard`. Retry muestra valores exactos;
-aplicar exige `--accept-operational-changes` separado (también en **Recover Work…**). Física,
+aplicar exige `--accept-operational-changes` separado. Física,
 entradas/datasets, publicación y validadores siguen protegidos. Véase el
-[contrato de recuperación](docs/MANUAL.es.md#guide-operational-reliability-recovery-and-relocated-yaml).
+[contrato de recuperación](docs/MANUAL.es.md#guide-operational-reliability).
 
 Si has corregido el código consumidor, usa `lf retry STUDY --accept-code-change` **solo** cuando
-las métricas anteriores y los formatos de checkpoints sigan siendo científicamente válidos. La
-consola ofrece la misma casilla explícita de compatibilidad. Si detecta cambios de código, bloquea
-el envío hasta reconocerlos, evitando crear un Job condenado a fallar; el worker vuelve a verificar
+las métricas anteriores y los formatos de checkpoints sigan siendo científicamente válidos. Los cambios de código bloquean
+el envío hasta reconocerlos; el worker vuelve a verificar
 el código recién preparado. Configuración, entradas, streams de
 seeds y objetivo deben seguir coincidiendo; cambiar el protocolo científico requiere otro Study.
 El manifest original no se sobrescribe y `recovery-history.jsonl` registra las revisiones reales.
@@ -1051,49 +999,9 @@ el estudio; los adaptativos siguen requiriendo ese estado HPO. Esta recuperació
 Study, no composiciones de varios Works,
 y no traslada el estado entre clústeres.
 
-La Consola es la interfaz humana para Work, Studies, Clusters, Datasets y Results. Overview separa
-Clusters, Work ordinarios y Studies en tres paneles: un Study no se mezcla con Work ni desaparece
-al fallar. Al seleccionar un clúster aparecen historiales vivos de CPU/RAM/GPU, capacidad total,
-recursos solicitados exactos y uso personal observado cuando el proveedor puede medirlo. El
-progreso es texto breve, no JSON serializado. Las pantallas contextuales descubren
-progresivamente Attempts, Runs, logs, admisión de recursos, evidencia de estudios y resultados.
-`Ctrl+P` abre la paleta difusa, Enter abre la selección, Esc vuelve y `?` explica el contexto. Las
-operaciones lentas se ejecutan fuera del event loop; una caída transitoria conserva el último dato
-correcto marcado como obsoleto, sin convertirla en fallo científico. Solo la primera lectura usa
-una pantalla de carga. Los sondeos posteriores conservan la vista y muestran abajo cuánto tiempo
-pasó desde la última actualización correcta; tanto la tabla de estados de Work como sus logs
-acotados se refrescan en vivo sin solapar peticiones. **Run Work** presenta validación y encolado
-durable como una sola operación visible, también al elegir un YAML reciente. Las acciones
-destructivas requieren confirmación y mantienen el preview y límites de propiedad de la CLI. La automatización
-debe consumir los comandos `--json`, no analizar la interfaz a pantalla completa.
+`lf overview --json` usa inventarios acotados. `lf show WORK --run CLAVE --json` carga detalles de una Run bajo demanda. Los Jobs con metadatos dañados se señalan individualmente y los sondeos obsoletos conservan su antigüedad.
 
-Las vistas de colección usan modelos de lectura deliberadamente ligeros. Overview hace una lectura
-del inventario por proveedor directo —o solo del estado de Jobs activos si el scheduler no tiene
-inventario—, consulta los contadores del registro local de datasets y
-nunca transfiere los índices de candidatos/Runs de todos los Studies. Work y Studies tampoco
-sondean recursos ni datasets. Abrir un Study carga solo celdas de Trials y contadores agregados;
-parámetros/seeds se leen al abrir un Trial. HPO precomputado, Analysis agregado, recursos, historial
-completo y logs se solicitan solo cuando se necesitan. Curvas por epoch,
-artefactos y logs aislados se leen únicamente al entrar en una seed. `lf overview --json` conserva
-este contrato compacto; `lf show WORK` y `lf show WORK --run CLAVE --json` añaden los siguientes
-niveles de detalle. Si el proveedor no permite confirmar un Job más allá de `unknown`, el borrado
-ofrece una operación explícita solo sobre el historial local: no toca el proceso ni el workspace
-remotos no verificados. Si el cómputo aún puede estar activo, primero hay que reconectar y cancelarlo.
-El inventario directo aísla cada Job corrupto en lugar de marcar UNKNOWN/degraded a todos los demás;
-los Jobs válidos recuperan estado fresco en la siguiente consulta. Observar nunca repara archivos
-científicos ni adopta entradas de error no verificadas.
-El worker mantiene `study/interactive.json` como índice compacto separado del resumen rico
-autoritativo. Ficheros específicos de HPO/recursos/Trial evitan leer el resumen entero; el post-hoc
-provisional se cachea en un proceso de lectura separado en el host, nunca en el heartbeat HPO.
-Índices legacy ricos se proyectan en su host. Las lecturas de Study usan páginas de 512 KiB y
-conservan la geometría condicional persistida de sweeps, incluso con workers antiguos e inmutables.
-Contextos de respuesta ausentes indican evidencia insuficiente, no un Study fallido. Usan
-marcadores de snapshot sin cambios, sin rechazar totales válidos de más de 8 MiB. Vistas padre
-ocultas dejan de sondear. El historial completo se descarga en páginas JSONL acotadas solo al abrir
-Action history. Los redraws
-vivos conservan fila seleccionada, scroll de tablas/logs y viewport manual de cada gráfica.
-
-`LightningRunner` registra curvas escalares, `epoch_time_s`, `validation_time_s`, el pico de
+`LambdaTrainWork` registra curvas escalares, `epoch_time_s`, `validation_time_s`, el pico de
 tensores vivos (`gpu_mem_mb`) y la caché del allocator de PyTorch (`gpu_reserved_mb` y
 `gpu_peak_reserved_mb`). La memoria reservada es caché reutilizable: no es otra reserva de GPU de
 LambdaForge ni significa que los tensores consuman esa cantidad. El empaquetado HPO continúa
@@ -1102,31 +1010,10 @@ driver: ocupa solo slots seguros y deja los demás Runs en cola. Al terminar un 
 sale su proceso dedicado y libera el contexto CUDA completo antes de readmitir ese slot.
 Si el probe CUDA efímero falla de forma transitoria, se pausa únicamente la admisión: las Runs ya
 activas continúan, el sondeo se reintenta y se conserva su `stderr` acotado. Solo una pérdida
-persistente de la asignación falla cuando ya no quedan Runs activas que proteger. El botón rojo
+persistente de la asignación falla cuando ya no quedan Runs activas que proteger.
 **Exit LambdaForge** siempre está visible y `q` sale desde las vistas raíz.
 
-Se eligen las curvas visibles sin descartar las demás así:
-
-```python
-config = lf.training.LightningTrainConfig(
-    epoch_console_include=["train_loss", "val_*", "*_time_s"],
-    epoch_chart_include=["val_*", "epoch_time_s", "validation_time_s"],
-    epoch_metric_display_names={"val_balanced_accuracy": "Exactitud equilibrada"},
-    epoch_chart_exclude=["*_aux"],
-)
-```
-
-`epoch_console_include`/`epoch_console_exclude` controlan la tabla humana por época;
-`epoch_chart_include`/`epoch_chart_exclude` controlan independientemente las curvas interactivas.
-Al cambiar de página de cuatro curvas, cada gráfica reutilizada recupera límites automáticos para
-que una métrica con escala distinta sea visible de inmediato; el zoom/desplazamiento manual sigue
-disponible dentro de la página.
-`epoch_metric_display_names` cambia opcionalmente solo las etiquetas de la Consola: no altera las
-claves reales, el lookup del objective ni la identidad científica persistida. Los nombres comunes
-se humanizan automáticamente (`val_auprc` se muestra como `AUPRC`, `train_loss` como `Train loss` y
-la utilidad compuesta interna como `Composite selection score`).
-
-`lf cancel WORK` y `x` sobre un Work son cancelación semántica: se contacta cada Job activo agrupado
+`lf cancel WORK` cancela el Work semántico: se contacta cada Job activo agrupado
 en ese Work, y cada supervisor directo detiene tanto su grupo de procesos verificado como procesos
 reparentados o con sesión propia que conserven la identidad única del Job. Solo termina con éxito
 cuando no queda ninguno. Cancelar un Attempt seleccionado o `lf jobs cancel JOB` mantiene el
@@ -1138,8 +1025,7 @@ como cancelados, limpiando con seguridad huérfanos dejados por versiones anteri
 Attempts terminales que pueden eliminarse con prueba exacta. Nunca incluye un Job activo, un output
 correcto no publicado, resultados, métricas, checkpoints requeridos/pinned de recuperación ni
 datasets. Una Execution correcta puede liberar checkpoints no fijados tras la gracia configurable
-o una publicación explícita verificada. En el clúster **Clear storage…** presenta/confirma limpieza
-nativa con feedback en segundo plano; **Clear output** solo limpia texto. `resources.storage` es
+o una publicación explícita verificada. `resources.storage` es
 un compromiso futuro del Job, admitido contra espacio físico libre, otras reservas y margen.
 Puede haber GPUs libres y un Job esperando disco. La
 [guía de almacenamiento](docs/MANUAL.es.md#guide-storage) detalla garantías y límites actuales.
@@ -1163,11 +1049,6 @@ La documentación pública está reunida en el [manual con índice](docs/MANUAL.
 ([English](docs/MANUAL.md)); las guías anteriores son capítulos, no ficheros separados.
 Las auditorías históricas se conservan en el registro técnico interno.
 
-La [distancia FGW](docs/MANUAL.es.md#20-distancia-fused-gromovwasserstein-fgw) compara objetos
-ponderados con atributos usando el extra opcional `lambdaforge[optimal-transport]` y POT.
-Geometría, atributos y pesos son explícitos; devuelve acoplamiento y diagnóstico de convergencia
-local. Es una distancia entre objetos, no clustering. Hay un [ejemplo ejecutable](examples/fgw.py).
-
 Para ampliar un sweep fijo completado, edita el YAML original y pulsa **Extend Study…**, o revisa
 `lf studies extend JOB --config revisado.yaml --dry-run` y confirma con `--apply --plan-hash HASH`.
 Solo se ejecutan celdas candidato/seed nuevas. CPU local y CPU/GPU del mismo cluster con entorno
@@ -1183,7 +1064,7 @@ sin tocar el prefijo antiguo. JSON/HTML separan inferencias por revisión de có
 
 Ayuda por tareas, completions Bash/Zsh/Fish, schema/campos, inspección/watch nativos y setup
 Codex explícito: [experiencia de desarrollo](docs/MANUAL.es.md#guide-developer-experience). Son mejoras
-incrementales, no la reforma completa de consola/agentes.
+incrementales de la CLI y de la integración con agentes.
 
 Las pestañas del proyecto pueden conservar assets opacos completos sin incrustarlos/recortarlos
 en HTML. Consulta [bundles gestionados](docs/MANUAL.es.md#guide-managed-reports): API `html_bundle`, loader del
@@ -1215,13 +1096,9 @@ checkpoints y artefactos publicados finalizados. La evidencia final intenta gene
 replay; un snapshot temprano puede contener solo configuración y ciclo de vida, indicándolo sin
 inventar datos. Si aplica el análisis, `lambdaforge[analysis-report]` activa el dashboard Plotly y
 la instalación base genera una alternativa estructurada con aviso. `manifest.json` enumera SHA-256 y bytes de cada fichero. Datasets compartidos, entornos,
-caché reconstruible y el bundle de fuentes quedan referenciados por provenance, no se duplican. La
-Consola ofrece la misma operación como **Export Study…** con un navegador de directorios local y
-llama al mismo servicio de dominio, no a un subproceso CLI. La evidencia remota viaja en un ZIP64
+caché reconstruible y el bundle de fuentes quedan referenciados por provenance, no se duplican. La evidencia remota viaja en un ZIP64
 comprimido. Descarga y extracción usan temporales junto al destino elegido —no un `/tmp`
-potencialmente pequeño— y hard links seguros evitan una segunda copia local completa. El export
-sigue en background: la línea del Study y el panel **BACKGROUND** muestran fase real, tiempo y
-tamaño comprimido, mientras el resto de `lf` continúa utilizable.
+potencialmente pequeño— y hard links seguros evitan una segunda copia local completa.
 El perfil default conserva evidencia científica y de decisiones exacta, curvas métricas reducidas
 de modo determinista y telemetría de recursos resumida. `--profile full` añade los streams crudos de
 alta frecuencia. El manifest registra cada fuente transformada/omitida, motivo, bytes y SHA-256;
@@ -1277,7 +1154,7 @@ quedan vacías y las categorías mantienen sus nombres. La agrupación opcional 
 media y desviación entre Trials, no intervalos de confianza entre seeds. Datos parciales/podados
 son opcionales y nunca sustituyen evidencia final ausente. Las preferencias pertenecen solo a ese HTML generado. Plotly
 no forma parte de las dependencias base: sin el extra siguen funcionando la
-ejecución, el JSON y la Consola.
+ejecución y el análisis JSON.
 
 El informe empieza en **Overview / Resumen**: estados y recuentos, contexto de selección y vistas
 recomendadas sustituyen al gran score por candidato (opcional en Trials). La importancia condicional
@@ -1326,183 +1203,8 @@ VRAM libre y requerida por GPU y motivo concreto de espera. `runs_per_gpu` es un
 exigencia; dos GPU capaces de admitir cinco Runs cada una pueden ejecutar diez, mientras los slots
 sin capacidad esperan y se vuelven a evaluar de forma escalonada sin tumbar el estudio.
 
-## Consola de investigación
+## Clientes públicos
 
-Los Works ordinarios también tienen resultados de primera clase: selección exacta de Run/Attempt,
-métricas, outputs/checkpoints, HTML del proyecto, logs, recursos y procedencia. Genera informes offline,
-importa/exporta evidencia y selecciona entradas históricas ResultInput/ProductInput sin editar el YAML.
-Consulta [Resultados de Work y dependencias](docs/MANUAL.es.md#guide-work-results) y el
-[ejemplo ejecutable Study → visualización](examples/work_results/README.md).
+[Comprobación autorizada en un clúster SSH/SLURM](docs/ai/IMPLEMENTATION.es.md#comprobación-en-un-clúster).
 
-`lf` sin argumentos abre en un TTY la Consola de investigación basada en Textual 8.2. La instalación
-base incluye `textual-plot`, un widget nativo de Textual: el historial de recursos y las curvas de
-aprendizaje tienen marcas legibles, líneas Braille de alta resolución, claves de color y
-zoom/desplazamiento por teclado o ratón sin mantener un segundo motor gráfico propio. Sus seis
-destinos son Overview, Work, Studies, Clusters, Datasets y Results. Enter/derecha abre la entidad,
-Esc/izquierda o el botón visible **Back to …** retrocede exactamente un nivel y Home vuelve a la
-raíz; además, cada segmento anterior de las migas de pan es pulsable. Las vistas remotas de Study y
-Seed muestran un estado de carga centrado hasta recibir su snapshot persistido y un error explícito
-si no se puede recuperar, en vez de hacer pasar una tabla vacía por evidencia. El recorrido
-científico es:
-
-```text
-Studies → Study → Trials → Trial → Seeds → Seed → Curves / Epochs / Logs
-```
-
-La vista de seed separa current, best, final y selection; muestra GPU/recursos; pagina las curvas de
-cuatro en cuatro con botones anterior/siguiente y un selector numerado aptos para ratón (`n`/`p`
-siguen como atajos); marca en rojo la época seleccionada y en verde la mejor; y coloca todos los
-escalares directamente en la tabla de épocas con desplazamiento horizontal. Una Run podada conserva
-con `†` su mejor evidencia censurada, pero no
-recibe un final inventado. Analysis ofrece Summary, Parameters, Interactions, Coverage, Seeds,
-Pareto y Findings sobre el mismo `analysis.json` de CLI e informe HTML. Coverage usa tarjetas
-resumen, gráfica marginal exacta y tabla de niveles/rangos observados frente a declarados, bins y
-soporte en bordes; describe candidatos muestreados, no atribuye cobertura a un pool no observado.
-Pulsar puntos o barras muestra valores exactos. Los controles contextuales `?` explican objetivo,
-confianza, fiabilidad, efectos de región superior, ganancia predictiva, cobertura y parada. Los
-controles **Interactive HTML** abren informes Plotly autocontenidos y de alta resolución cuando está
-instalado el extra opcional. La exportación de una seed es un dashboard responsive, no una gráfica
-saturada: selecciona inicialmente como máximo cuatro métricas de objetivo/validación, agrupa y
-filtra la lista completa y actualiza desde un solo selector las curvas originales, comparación
-normalizada de tendencias, barras de últimos valores, correlaciones en epochs comunes y una tabla
-estadística exacta. Las épocas mejor/seleccionada siguen marcadas y **Select all** es deliberado, no
-el valor por defecto. Los informes de Study, parámetros y recursos conservan sus vistas específicas.
-La estabilidad de seeds se resume en tarjetas, los Pareto científico/de recursos en tablas exactas
-separadas y los findings en una tabla de severidad/fiabilidad con recomendación legible.
-Las superficies HPO de respuesta e interacción indican y usan siempre el objetivo de selección
-declarado del Study. La UI no ofrece un cambio arbitrario de métrica que pudiera confundirse con el
-modelo del controlador; los componentes de un objetivo compuesto siguen visibles en la tabla de
-Pareto científico.
-
-El Overview del Study combina estado, candidatos/Runs, líder actual y tiempo de cómputo con
-gráficas de objective por trial y estados, además de los parámetros líderes. Los conteos exactos se
-muestran bajo las barras, por lo que los grupos pequeños siguen siendo legibles en escalas grandes.
-**HPO** separa tarjetas
-resumen, tabla de evidencia por parámetro e historial completo de acciones persistidas. Este último
-usa siempre Acción / Trial / Motivo; abrir una acción expone los umbrales, prioridades y evidencia
-exactos guardados por el controlador. Las decisiones nuevas usan un historial append-only separado
-para mantener pequeño el snapshot vivo; los Studies anteriores sin él muestran su tail persistido
-disponible. Las marcas `★` mejor, `◆` Pareto y `†` censurado tienen su
-propia columna y nunca tapan el número de trial.
-
-`Ctrl+P` solo anuncia operaciones con handler real. Las restantes se etiquetan como solo-CLI hasta
-que exista el flujo completo de formulario/preview/servicio/refresh; un nombre en un inventario no
-se considera paridad. Las acciones contextuales llaman servicios Python, nunca un subproceso `lf`,
-y todo borrado muestra un preview exacto antes de confirmar. **Run Work…** ofrece un explorador de
-proyecto filtrado a YAML y una lista acotada construida con el historial local de Jobs existente y
-las nuevas selecciones MRU validadas. Explorar o seleccionar una fila reciente solo rellena el
-mismo selector YAML. Una única acción **Submit Work** valida y explica después el plan y solo lo
-envía si es válido, al clúster seleccionado visible. Durante este flujo atómico deshabilita los
-controles y muestra la fase activa, evitando envíos duplicados por clics repetidos. Usa el mismo
-servicio durable/asíncrono que `lf run`. El estado MRU solo guarda rutas locales y
-metadata de presentación adicional, nunca contenido YAML, credenciales ni inputs; los ficheros ausentes dejan
-de mostrarse. Un YAML inválido permanece en el diálogo y se explica una sola vez con fichero,
-línea/columna exactas, fragmento acotado e indicación correctiva. Las contraseñas quedan fuera del
-YAML.
-
-La CLI sigue siendo la interfaz autoritativa para scripts. `lf --help` enumera comandos estables; sin
-comando y sin TTY imprime esa ayuda y sale. Al migrar desde 0.13, sustituye `lf top`,
-`lf clusters setup` y `lf clusters modify` por `lf`.
-
-Overview conserva exactamente el panel y la entidad seleccionados al refrescar datos. La barra
-lateral separa **Action**, navegación **Browse** y la salida de **Session**, evitando presentar
-acciones puntuales como pestañas. Clusters y Datasets usan tarjetas compactas, tablas semánticas y
-secciones acotadas bajo demanda en vez de JSON crudo; tanto la lista de Clusters como el workspace
-de cada clúster reutilizan las mismas gráficas CPU/RAM/GPU de Overview. La consola de actividad del
-clúster transmite fases y tiempo transcurrido de bootstrap; permite elegir tamaño
-Compact/Comfortable/Large o arrastrar el separador. La zona superior se convierte en un viewport
-independiente con scroll y altura mínima útil, por lo que ampliar la salida nunca vuelve
-inaccesibles sus acciones, pestañas o evidencia. Serializa las operaciones, reutiliza el
-transporte y pausa los probes de recursos hasta terminar. Aplicar bootstrap exige además una
-confirmación exacta presentada mediante secciones legibles de objetivo, cambios y elementos
-preservados, no como JSON crudo. El mismo renderer acotado se usa para todas las confirmaciones de
-mutación y previews modales de Work. Plan sigue siendo de solo lectura. Las pantallas raíz ocultas tampoco hacen
-lecturas remotas. **Add cluster** y **Edit** comparten un editor completo por pestañas. Permite
-cambiar identidad/autenticación, backend, raíces de proyecto/datos, Python gestionado, política
-PyTorch/CUDA, retención de caché, reutilización SSH y todos los campos de `gpu_access` (modo,
-prefijo, claim y release). Los mapas poco habituales de OpenSSH y del dialecto SLURM permanecen
-editables en Advanced YAML validado y nunca se pierden silenciosamente. Al guardar se reconstruye
-`ClusterProfile`: una combinación backend/GPU inválida queda explicada y no se escribe. Las
-contraseñas no son campos del perfil; solo se editan referencias `keyring:`/`env:` y
-**Credentials** gestiona el secreto. Un Study sin telemetría accesible continúa abriendo como Study y conserva sus
-logs; la ausencia se muestra como evidencia no disponible, nunca cerrando la consola. **Cancel
-Study** está disponible en esa vista degradada desde que existe el Work semántico: detiene todos
-sus Attempts activos y Runs descendientes aunque el worker aún no haya publicado el primer
-snapshot. Los fallos de proveedor durante el sondeo quedan como estado obsoleto/error inline y
-nunca generan notificaciones emergentes repetitivas. **Delete Study History…** previsualiza y
-elimina después el estado terminal exacto del Study/Attempt mediante su `work_id`; un Study activo
-debe cancelarse primero, y no toca datasets publicados, entornos compartidos ni ejecuciones
-homónimas ajenas.
-
-Summary de Dataset carga conteos exactos de splits y del target principal desde el índice lógico,
-sin recorrer árboles pesados de assets. Members carga automáticamente una página acotada. Stats
-físicas e Integrity siguen siendo acciones explícitas dentro de su pestaña porque pueden ser
-costosas. La acción **Delete DatasetVersion…**, siempre visible, informa inmediatamente del
-progreso de preview/aplicación, previsualiza todas las ubicaciones y exige confirmación antes de
-borrar la DatasetVersion completa. Mientras está activa bloquea nuevas pulsaciones. Si una carpeta fue borrada manualmente, limpia el registro obsoleto sin
-fallar ni dejar una versión lógica vacía. Las Runs podadas muestran «not final · pruned» o «not
-observed» para ausencias esperadas, no el ambiguo «unavailable».
-
-Las publicaciones remotas nuevas usan la raíz efectiva del proyecto actual, incluido
-`<raíz-datasets-configurada>/projects/<project-id>`. Una colocación antigua verificada puede seguir
-funcionando en su ruta sin scope registrada explícitamente: es evidencia durable, no una búsqueda
-global implícita. La última carpeta hash representa la identidad del contenido. Si el preprocesado
-cambia cualquier byte de los assets, debe publicarse una versión nueva en vez de reutilizar
-`NOMBRE@VERSION`. `lf datasets reconcile NOMBRE@VERSION --on CLUSTER` previsualiza una reparación
-solo de índices; añade `--apply` tras revisarla. Una colocación conflictiva existente o inaccesible
-nunca se elimina automáticamente.
-
-Publica una vez y replica los bytes exactos:
-
-```bash
-lf datasets replicate corpus@7 --source gpu12 --destination gpu16  # previsualizar
-lf datasets replicate corpus@7 --source gpu12 --destination gpu16 --apply
-```
-
-Consola: **Datasets → DatasetVersion → Replicate…** elige origen/destino y confirma el mismo plan.
-Tar/gzip prefiere SSH fiable existente entre hosts; si no, retransmite bytes comprimidos por
-conexiones autenticadas del controlador sin archivos intermedios locales. `--route direct|relay`
-elige política. Verifica checksums en ambos extremos y publica/registra atómicamente en destino,
-listo para `{dataset: corpus@7}`. Configura `storage.dataset_root`/runtime del destino y mantén lf
-abierto hasta terminar. Conflictos siguen siendo errores. [Guía](docs/MANUAL.es.md#guide-dataset-reconstruction).
-
-Para resolver un conflicto explícitamente: **Datasets → identidad exacta → Manage copies…**.
-Elige referencia verificada del proyecto, retira una copia del índice conservando sus archivos,
-o borra esa copia gestionada exacta. CLI: `lf datasets adopt NOMBRE@VERSION --on ORIGEN --content-id ID`
-y `lf datasets delete/remove NOMBRE@VERSION --on DESTINO --content-id ID` previsualizan antes de
-`--apply`. Adoptar solo elige resolución futura; otras copias e identidades científicas históricas
-no cambian. Se archivan declaraciones previas y desaparecen las entradas vacías retiradas.
-[Gestión de conflictos](docs/MANUAL.es.md#guide-dataset-reconstruction-conflictos-entre-registros).
-
-Antes de reconstruir datasets usa `lf datasets preflight` y `self.outputs.dataset_preflight`.
-[Reconstrucción de datasets](docs/MANUAL.es.md#guide-dataset-reconstruction) explica identidad científica
-explícita, verificación del proyecto, checksums exactos y recuperación de publicación sin recalcular.
-Datasets en la consola descubre todas las ubicaciones configuradas y señala contenido divergente.
-
-La telemetría separa `lifecycle.operational`, `.evidence` y `.health`. Un retry puede estar en espera
-y degradado sin perder el fallo físico anterior; una Run recuperada puede tener éxito conservando
-su historial. Overview del Study muestra estas dimensiones y las proyecciones compactas las llevan
-sin descargar Attempts. [Reforma arquitectónica](docs/ai/IMPLEMENTATION.es.md#history-architectural-reform) registra auditoría,
-implementación y pendientes; no declara terminada la reforma de Fleet/productos.
-
-Contratos y catálogo durable están disponibles mediante `lambdaforge.products` y
-`lf products list/show/provenance/consumers/verify/publish/export/import/select/decide/status/finalize`. Bytes promovidos independientes
-sobreviven al productor; import verifica, es idempotente y no ejecuta cómputo. Véase
-[la capa de productos](docs/MANUAL.es.md#guide-products): ModelSet local selecciona snapshots evaluados explícitos;
-StudyDecision conserva selección nativa e inputs tipados resuelven contratos y registran consumo
-real. Un Study individual declara `products` para publicar al finalizar; retry de publicación no
-repite entrenos. `lf import PACKAGE --json` verifica un export nativo de Study de un host sin mutación;
-`lf import PACKAGE --apply` registra su evidencia y productos sellados sin ejecutar código ni
-recalcular Analysis. Conserva procedencia original; la evidencia importada no es estado de recovery.
-**Studies → Import Study…** (también en Products) verifica el paquete y confirma su registro.
-Los imports aparecen en Studies/Overview como snapshots locales de solo lectura: abre trials y
-seeds para consultar curvas, logs y artifacts conservados sin contactar con el cluster original.
-El refresco raíz solo lee índices pequeños, no el resultado agregado. Se admiten agregados grandes
-verificados; el límite de 64 MiB para metadata individual no limita el tamaño del Study.
-Reaplica imports antiguos para crear estos índices visuales sin cambiar la evidencia.
-Promoción compuesta/Fleet, espera/replanificación e import Fleet completo
-siguen pendientes.
-
-El nombre de un Work es una etiqueta, no su identidad. El mismo YAML puede ejecutarse a la vez en
-local y en uno o más clústeres; las tablas y acciones destructivas usan el `work_id` exacto, por lo
-que nombres iguales siguen separados y cancelar/borrar no puede apuntar silenciosamente a otra ejecución.
+`lf` sin argumentos muestra la ayuda de la CLI. Usa `lf overview --json`, `lf show WORK --json` y `lf show WORK --run CLAVE --json` para consultar la evidencia de cada Work, Run y Attempt. Los clientes Python y gráficos pueden usar `LambdaForgeAPI` o `LambdaForgeHTTPServer`. Para artefactos, checkpoints, productos independientes y evidencia portable, consulta [Resultados de Work](docs/MANUAL.es.md#guide-work-results).

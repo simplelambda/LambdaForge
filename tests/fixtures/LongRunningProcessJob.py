@@ -12,7 +12,7 @@ from typing import Any
 
 import psutil
 
-from lambdaforge.training.orchestration.ProcessGuard import ProcessGuard
+from lambdaforge.runtime.ProcessGuard import ProcessGuard
 from tests.fixtures.LongRunningDescendant import LongRunningDescendant
 
 
@@ -32,7 +32,12 @@ class LongRunningProcessJob:
         self.poll_seconds = float(poll_seconds)
         self.startup_timeout_seconds = float(startup_timeout_seconds)
 
-    def __call__(self, stop_event: Any) -> None:
+    def __call__(self, stop_event: Any, parent_pid: int, grace_seconds: float) -> None:
+        guard = ProcessGuard()
+        guard.install_parent_death_guard(
+            poll_seconds=self.poll_seconds, expected_parent_pid=parent_pid
+        )
+        guard.install_child_process_cleanup(grace_seconds=grace_seconds, stop_event=stop_event)
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self._write_identity(self.state_dir / "worker.json", "worker")
         context = mp.get_context("spawn")

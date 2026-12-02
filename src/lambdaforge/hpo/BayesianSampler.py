@@ -7,8 +7,6 @@ import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-import torch
-
 from lambdaforge.hpo.AdaptiveSampler import CandidateObservation
 from lambdaforge.hpo.ParameterSpace import ParameterSpace
 from lambdaforge.hpo.SurvivalModel import SurvivalAcquisitionPolicy, SurvivalEstimate
@@ -53,6 +51,7 @@ class BayesianSampler:
     def available() -> bool:
         """Return whether the optional provider and its Torch/NumPy bridge are usable."""
         try:
+            torch = importlib.import_module("torch")
             importlib.import_module("botorch")
             importlib.import_module("gpytorch")
             # BoTorch's SciPy optimizer converts tensors through NumPy. Some otherwise
@@ -86,6 +85,7 @@ class BayesianSampler:
         if len(observed) < max(4, dimension + 1):
             raise RuntimeError("Insufficient observations for Bayesian proposal.")
         provider = self._provider()
+        torch = importlib.import_module("torch")
         train_x = torch.tensor(
             [(*self._vectors[item.trial], min(1.0, max(0.0, item.fidelity))) for item in observed],
             dtype=torch.double,

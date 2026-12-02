@@ -385,7 +385,7 @@ class StorageOperations:
         A successful published-only artifact is removed only after its published copy
         still matches the persisted SHA-256 and size.  Failed or interrupted Attempts
         lose their partial ``artifacts`` tree, while logs, result envelopes, metrics,
-        provenance and checkpoints remain available to the Research Console and ``lf logs``.
+        provenance and checkpoints remain available to ``lf logs`` and the public API.
         """
         root = cls._roots(descriptor)["job_workspaces"].resolve()
         return cls._compact_job(descriptor, root, job_id, cls.result_source_jobs(root), apply=apply)

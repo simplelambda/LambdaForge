@@ -96,19 +96,29 @@ class CommandLineInterface:
         arguments.json = bool(getattr(arguments, "json", False) or json_output)
         arguments.verbose = bool(getattr(arguments, "verbose", False))
         if arguments.command == "catalog":
-            from lambdaforge.catalog.errors import ContractError
-            from lambdaforge.catalog.OperationCatalog import OperationCatalog
+            from lambdaforge.integrations.lambdamodels import (
+                LambdaModelsUnavailableError,
+                describe_component,
+                list_components,
+            )
 
-            operation_catalog = OperationCatalog()
             try:
                 payload = (
-                    operation_catalog.describe(arguments.operation, kind=arguments.kind)
+                    describe_component(arguments.operation, category=arguments.kind)
                     if arguments.operation
-                    else operation_catalog.discover(arguments.kind)
+                    else {
+                        "provider": "lambdamodels",
+                        "components": list_components(category=arguments.kind),
+                    }
                 )
-            except ContractError as error:
+            except (LambdaModelsUnavailableError, Exception) as error:
                 print(
-                    json.dumps({"schema_version": "operation-error-v1", "error": error.to_dict()})
+                    json.dumps(
+                        {
+                            "schema_version": "operation-error-v1",
+                            "error": {"code": type(error).__name__, "message": str(error)},
+                        }
+                    )
                 )
                 return 2
             print(json.dumps(payload, ensure_ascii=False, indent=2))
@@ -158,10 +168,18 @@ class CommandLineInterface:
 
             return run_operational_command(arguments)
         if arguments.command is None:
-            if not arguments.json and sys.stdin.isatty() and sys.stdout.isatty():
-                from lambdaforge.tui.App import run_console
+            if arguments.json:
+                from lambdaforge.api.client import LambdaForgeAPI
 
-                return run_console()
+                api = LambdaForgeAPI()
+                print(
+                    json.dumps(
+                        {"project": api.project_info(), "capabilities": api.capabilities()},
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                )
+                return 0
             parser.print_help()
             return 0
         if arguments.command == "init":
@@ -724,7 +742,7 @@ class CommandLineInterface:
                     if arguments.study_run:
                         if arguments.follow:
                             raise ValueError(
-                                "Use the Research Console for live per-Run logs; machine clients "
+                                "Inspect the exact Run with `lf logs WORK --run KEY`. Clients "
                                 "can poll "
                                 "'lf show WORK --run KEY --json'."
                             )
@@ -812,7 +830,7 @@ class CommandLineInterface:
                     if arguments.study_run:
                         if arguments.follow:
                             raise ValueError(
-                                "Use the Research Console for live per-Run logs; machine clients "
+                                "Inspect the exact Run with `lf logs WORK --run KEY`. Clients "
                                 "can poll "
                                 "'lf show WORK --run KEY --json'."
                             )

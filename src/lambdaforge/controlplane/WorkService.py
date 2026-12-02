@@ -28,6 +28,8 @@ class WorkspaceDeletionError(RuntimeError):
 
 
 class JobDeletionScope(TypedDict):
+    """Typed scope identifying one job and optional root targeted for deletion."""
+
     job_id: str
     cluster: str
     root: str | None

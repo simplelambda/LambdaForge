@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeGuard, cast
 
-from lambdaforge.metrics.MetricRegistry import MetricRegistry
+from lambdaforge.analysis.MetricRegistry import MetricRegistry
 
 UTILITY_METRIC = "__lambdaforge_utility__"
 _AGGREGATIONS = frozenset({"weighted_mean", "geometric", "chebyshev"})

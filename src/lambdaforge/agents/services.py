@@ -558,29 +558,10 @@ class AgentServices:
         """Page installed neural exports statically, without importing Torch/optional backends."""
         if len(query) > 500:
             raise ValueError("Model catalog query is too long.")
-        source = files("lambdaforge").joinpath("nn/models/__init__.py").read_text(encoding="utf-8")
-        tree = ast.parse(source)
-        exports = set()
-        for node in tree.body:
-            if isinstance(node, ast.Assign) and any(
-                isinstance(target, ast.Name) and target.id == "__all__" for target in node.targets
-            ):
-                exports.update(ast.literal_eval(node.value))
-        entries = [
-            {
-                "name": item.asname or item.name,
-                "module": node.module,
-                "public_api": "lambdaforge.nn.models." + (item.asname or item.name),
-                "signature_loaded": False,
-                "tensor_contract": "inspect the installed component",
-            }
-            for node in tree.body
-            if isinstance(node, ast.ImportFrom)
-            for item in node.names
-            if (item.asname or item.name) in exports
-            and query.casefold() in (item.asname or item.name).casefold()
-        ]
-        return page(sorted(entries, key=lambda row: row["name"]), offset, limit)
+        from lambdaforge.agents.model_catalog import list_models
+
+        entries = list_models(query=query)
+        return page(sorted(entries, key=lambda row: str(row.get("name", ""))), offset, limit)
 
     @operation(
         "framework.api.model", "core", "READ", "Installed model declarations", "docs/MANUAL.md"

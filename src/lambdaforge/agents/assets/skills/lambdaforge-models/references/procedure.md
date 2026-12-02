@@ -9,7 +9,7 @@ lf ai api
 Run in the intended project. Uppercase selectors/paths are placeholders, not a Work-name guess.
 Inspect installed help first. These commands are metadata/planning; parsing them does not execute science.
 
-Inspect get_model_contract('MLP') before importing the optional backend; use its returned declaration rather than a guessed constructor.
+With LambdaModels installed, call `list_model_catalog` and use a returned identifier with `get_model_contract`. The catalog is empty when the optional dependency is absent.
 
 ## Decision cases
 

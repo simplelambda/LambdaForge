@@ -58,7 +58,6 @@ def test_fixed_and_legacy_exhaustive_use_the_common_resource_dispatcher(
         return ()
 
     monkeypatch.delenv("LAMBDAFORGE_STUDY_PATH", raising=False)
-    monkeypatch.setattr(runner, "_execute_adaptive_dispatch", fake_dispatch)
     sweep = WorkConfig.from_mapping(_sweep_mapping(), source=tmp_path / "sweep.yaml")
     fixed = sweep.levels[0].runs[0]
     specifications = [
@@ -81,7 +80,7 @@ def test_fixed_and_legacy_exhaustive_use_the_common_resource_dispatcher(
         }
         for trial, variant, seed in WorkRunner._expanded(fixed)
     ]
-    runner._execute_fixed_evidence_group(specifications)
+    runner._execute_fixed_evidence_group(specifications, dispatcher=fake_dispatch)
 
     legacy = (
         WorkConfig.from_mapping(
@@ -119,7 +118,7 @@ def test_fixed_and_legacy_exhaustive_use_the_common_resource_dispatcher(
         }
         for trial, variant, seed in WorkRunner._expanded(legacy)
     ]
-    runner._execute_fixed_evidence_group(legacy_specifications)
+    runner._execute_fixed_evidence_group(legacy_specifications, dispatcher=fake_dispatch)
     assert captured == [(80, False, 2), (4, False, 3)]
 
 
@@ -169,8 +168,7 @@ def test_single_trial_repeated_seeds_use_evidence_budget_for_parallelism(
         return ()
 
     monkeypatch.delenv("LAMBDAFORGE_STUDY_PATH", raising=False)
-    monkeypatch.setattr(runner, "_execute_adaptive_dispatch", dispatch)
-    runner._execute_fixed_evidence_group(specifications)
+    runner._execute_fixed_evidence_group(specifications, dispatcher=dispatch)
     assert captured == [expected]
 
 

@@ -21,7 +21,7 @@ def test_version_and_minimal_public_api_are_consistent() -> None:
     assert version is not None
     assert version.group(1) == LambdaForgeVersion.CURRENT == VERSION
     assert lambdaforge.__version__ == VERSION
-    assert lambdaforge.__all__ == ["Work", "__version__", "clustering"]
+    assert lambdaforge.__all__ == ["LambdaForgeAPI", "Work", "__version__"]
 
 
 def test_cli_reports_version_and_accepts_only_current_execution_route(

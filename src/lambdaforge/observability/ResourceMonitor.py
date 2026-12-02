@@ -7,7 +7,6 @@ import time
 from typing import Any
 
 import psutil
-import torch
 
 
 class ResourceMonitor:
@@ -34,7 +33,11 @@ class ResourceMonitor:
             "rss_bytes": memory.rss,
             "threads": self._process.num_threads(),
         }
-        if torch.cuda.is_available():
+        try:
+            import torch
+        except ImportError:
+            torch = None  # type: ignore[assignment]
+        if torch is not None and torch.cuda.is_available():
             device = torch.cuda.current_device()
             payload.update(
                 {

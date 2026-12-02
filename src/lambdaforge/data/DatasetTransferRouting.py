@@ -3,14 +3,23 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
+import shlex
+from collections.abc import Iterator
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from lambdaforge.controlplane.RemoteCommandTimeout import RemoteCommandTimeout
 from lambdaforge.controlplane.SecretRedactor import SecretRedactor
-from lambdaforge.data.errors import DirectTransferUnavailableError, UnsafeDatasetOperationError
+from lambdaforge.data.errors import (
+    DirectTransferUnavailableError,
+    MissingManagedEnvironmentError,
+    UnsafeDatasetOperationError,
+)
 
 if TYPE_CHECKING:
+    from lambdaforge.controlplane.ClusterProfile import ClusterProfile
+    from lambdaforge.controlplane.CommandResult import CommandResult
+    from lambdaforge.controlplane.Transport import Transport
     from lambdaforge.data.DatasetService import DatasetService
 
 
@@ -54,6 +63,61 @@ def classify_route_failure(message: str) -> str:
         if any(marker in text for marker in markers):
             return category
     return "indeterminate"
+
+
+def transfer_python(profile: ClusterProfile, transport: Transport) -> str:
+    """Use the active managed data runtime, or the configured existing Python."""
+    assert profile.storage is not None
+    if profile.environment != "managed":
+        return profile.python
+    pointer = PurePosixPath(profile.storage.state_root) / "active-environment"
+    result = transport.run(("cat", str(pointer)), timeout=15.0)
+    if result.returncode or not result.stdout.strip():
+        legacy = PurePosixPath(profile.workspace) / ".lambdaforge" / "active-environment"
+        result = transport.run(("cat", str(legacy)), timeout=15.0)
+    if result.returncode or not result.stdout.strip():
+        raise MissingManagedEnvironmentError(profile.name)
+    return result.stdout.strip()
+
+
+def site_directions(
+    origin: ClusterProfile, target: ClusterProfile, *, push_only: bool = False
+) -> Iterator[tuple[str, ClusterProfile, ClusterProfile]]:
+    """Yield the initiating host and its peer in native push/pull order."""
+    yield "direct-ssh", origin, target
+    if not push_only:
+        yield "direct-ssh-pull", target, origin
+
+
+def site_ssh(target: ClusterProfile, command: tuple[str, ...]) -> tuple[str, ...]:
+    """Build strict, non-interactive peer SSH without credential forwarding."""
+    return (
+        "ssh",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "ForwardAgent=no",
+        "-o",
+        "IdentityAgent=none",
+        "-o",
+        "ConnectTimeout=8",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=3",
+        "-p",
+        str(target.port),
+        f"{target.user}@{target.host}" if target.user else str(target.host),
+        "--",
+        shlex.join(command),
+    )
+
+
+def probe_site_peer(transport: Transport, command: tuple[str, ...]) -> CommandResult:
+    """Check the actual initiating host's peer access with a bounded read-only command."""
+    return transport.run(command, timeout=20)
 
 
 def select_route(
@@ -110,12 +174,7 @@ def select_route(
 
     helper = Path(__file__).with_name("DatasetTransfer.py").read_text(encoding="utf-8")
     diagnostics: list[dict[str, Any]] = []
-    directions = (
-        (("direct-ssh", origin, target),)
-        if site_password is not None
-        else (("direct-ssh", origin, target), ("direct-ssh-pull", target, origin))
-    )
-    for mode, host, peer in directions:
+    for mode, host, peer in site_directions(origin, target, push_only=site_password is not None):
         try:
             host_transport = service.factory.transport(host)
             host_python = service._python(host.name, host_transport)
@@ -148,7 +207,7 @@ def select_route(
                 json.dumps(peer_options),
             )
             if site_password is None:
-                result = host_transport.run(service._site_ssh(peer, peer_command), timeout=20)
+                result = probe_site_peer(host_transport, service._site_ssh(peer, peer_command))
             else:
                 from lambdaforge.controlplane.CommandResult import CommandResult
 
@@ -219,8 +278,8 @@ def select_route(
             )
             + details
             + ". Fingerprint trust is separate from login authorization. Configure approved "
-            "host-to-host authentication, or use --ask-password in an interactive terminal / "
-            "Direct with password in LF for explicit one-use destination-password delivery "
+            "host-to-host authentication, or use --ask-password in an interactive terminal "
+            "for explicit one-use destination-password delivery "
             "to the source host. The source requires current LF and optional cluster-password "
             "support. Credentials are never persisted; no automatic retry or relay fallback. "
             "Never disable host-key checks or forward private keys. "

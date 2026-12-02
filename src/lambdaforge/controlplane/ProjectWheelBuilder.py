@@ -56,23 +56,51 @@ class ProjectWheelBuilder:
         if len(wheels) == 1:
             return wheels[0]
         destination.mkdir(parents=True, exist_ok=True)
+        base_cmd = (
+            sys.executable,
+            "-m",
+            "pip",
+            "wheel",
+            "--no-deps",
+            "--wheel-dir",
+            str(destination),
+        )
+        env = {**os.environ, "SOURCE_DATE_EPOCH": epoch}
+        offline_flag = os.environ.get("LAMBDAFORGE_OFFLINE_WHEEL_BUILD", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+        }
+        cmd = (*base_cmd, "--no-build-isolation", str(project)) if offline_flag else (*base_cmd, str(project))
         completed = subprocess.run(
-            (
-                sys.executable,
-                "-m",
-                "pip",
-                "wheel",
-                "--no-deps",
-                "--wheel-dir",
-                str(destination),
-                str(project),
-            ),
+            cmd,
             check=False,
             capture_output=True,
             text=True,
             shell=False,
-            env={**os.environ, "SOURCE_DATE_EPOCH": epoch},
+            env=env,
         )
+        if completed.returncode and not offline_flag:
+            stderr_lower = completed.stderr.lower()
+            if any(
+                marker in stderr_lower
+                for marker in (
+                    "no matching distribution",
+                    "could not find a version",
+                    "connection",
+                    "name or service not known",
+                    "temporary failure",
+                    "cannot fetch index",
+                )
+            ):
+                completed = subprocess.run(
+                    (*base_cmd, "--no-build-isolation", str(project)),
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    shell=False,
+                    env=env,
+                )
         if completed.returncode:
             raise RuntimeError(f"Could not build exact project wheel: {completed.stderr.strip()}")
         wheels = tuple(destination.glob("*.whl"))

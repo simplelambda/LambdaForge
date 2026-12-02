@@ -751,32 +751,45 @@ print(json.dumps(payload))
         require_cuda = bool(
             plan and plan.require_cuda and profile.pytorch.require_cuda is not False
         )
+        require_torch = plan is not None
         expected_torch = plan.version if plan is not None else None
-        code = (
-            "import lambdaforge,ssl,sys,torch\n"
-            + (
-                f"assert lambdaforge.__version__ == {LambdaForgeVersion.CURRENT!r}\n"
-                if framework_check
-                else ""
+        if require_torch:
+            code = (
+                "import lambdaforge,ssl,sys,torch\n"
+                + (
+                    f"assert lambdaforge.__version__ == {LambdaForgeVersion.CURRENT!r}\n"
+                    if framework_check
+                    else ""
+                )
+                + (
+                    f"assert torch.__version__ == {expected_torch!r}, 'Torch version mismatch'\n"
+                    if expected_torch is not None
+                    else ""
+                )
+                + "assert ssl.create_default_context().get_ca_certs(), 'no trusted TLS CAs'\n"
+                f"required={require_cuda!r}\n"
+                "available=torch.cuda.is_available() if required else False\n"
+                "if required and not available:\n"
+                " sys.stderr.write('GPU verification: CUDA unavailable within provider grant\\n')\n"
+                " sys.exit(3)\n"
+                "if required and available:\n"
+                " for device in range(torch.cuda.device_count()):\n"
+                "  with torch.cuda.device(device):\n"
+                "   probe=torch.ones(1, device='cuda').mul_(2)\n"
+                "   assert probe.item() == 2\n"
+                "print(lambdaforge.__version__, torch.__version__, torch.version.cuda, available)\n"
             )
-            + (
-                f"assert torch.__version__ == {expected_torch!r}, 'Torch version mismatch'\n"
-                if expected_torch is not None
-                else ""
+        else:
+            code = (
+                "import lambdaforge,ssl,sys\n"
+                + (
+                    f"assert lambdaforge.__version__ == {LambdaForgeVersion.CURRENT!r}\n"
+                    if framework_check
+                    else ""
+                )
+                + "assert ssl.create_default_context().get_ca_certs(), 'no trusted TLS CAs'\n"
+                "print(lambdaforge.__version__, 'no-torch', None, False)\n"
             )
-            + "assert ssl.create_default_context().get_ca_certs(), 'no trusted TLS CAs'\n"
-            f"required={require_cuda!r}\n"
-            "available=torch.cuda.is_available() if required else False\n"
-            "if required and not available:\n"
-            " sys.stderr.write('GPU verification: CUDA unavailable within provider grant\\n')\n"
-            " sys.exit(3)\n"
-            "if required and available:\n"
-            " for device in range(torch.cuda.device_count()):\n"
-            "  with torch.cuda.device(device):\n"
-            "   probe=torch.ones(1, device='cuda').mul_(2)\n"
-            "   assert probe.item() == 2\n"
-            "print(lambdaforge.__version__, torch.__version__, torch.version.cuda, available)\n"
-        )
         library_policy = library_policy or (
             NativeLibraryPolicy(str(PurePosixPath(python).parent.parent)) if native else None
         )

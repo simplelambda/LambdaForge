@@ -135,14 +135,19 @@ class BootstrapFactory:
 class BootstrapCudaResolver:
     """Avoid hardware probing while preserving an exact managed dependency plan."""
 
+    def __init__(self) -> None:
+        self.target_versions: list[str | None] = []
+
     def resolve(
         self,
         profile: ClusterProfile,
         transport: Transport,
         *,
         python_executable: str | None = None,
+        target_python_version: str | None = None,
     ) -> TorchInstallationPlan:
         del profile, transport, python_executable
+        self.target_versions.append(target_python_version)
         return TorchInstallationPlan(
             channel="cpu",
             version="2.1.0",
@@ -200,6 +205,19 @@ class BootstrapRuntimeResolver:
             False,
             True,
             "reuse",
+            marker_environment={
+                "implementation_name": "cpython",
+                "implementation_version": "3.10.14",
+                "os_name": "posix",
+                "platform_machine": "x86_64",
+                "platform_python_implementation": "CPython",
+                "platform_release": "6.8.0",
+                "platform_system": "Linux",
+                "platform_version": "fixture",
+                "python_full_version": "3.10.14",
+                "python_version": "3.10",
+                "sys_platform": "linux",
+            },
         )
 
     def activate(
@@ -226,7 +244,7 @@ class BootstrapNativePlanner:
         inventory = (
             {
                 "name": "python",
-                "version": "3.10.14",
+                "version": "3.10.16",
                 "build": "h1",
                 "channel": "conda-forge",
                 "subdir": "linux-64",
@@ -419,7 +437,8 @@ def test_bootstrap_project_installs_consumer_wheel_and_native_plan(tmp_path: Pat
     project = tmp_path / "wisdom"
     project.mkdir()
     (project / "pyproject.toml").write_text(
-        "[project]\nname='wisdom'\nversion='1.0'\nrequires-python='>=3.10'\n\n"
+        "[project]\nname='wisdom'\nversion='1.0'\nrequires-python='>=3.10'\n"
+        "dependencies=[\"torch; python_full_version >= '3.10.15'\"]\n\n"
         "[tool.lambdaforge.environment]\nmanager='conda'\nfile='environment.yml'\n"
         "required_executables=['mmseqs', 'foldseek']\n",
         encoding="utf-8",
@@ -431,6 +450,7 @@ def test_bootstrap_project_installs_consumer_wheel_and_native_plan(tmp_path: Pat
     builder = RecordingWheelBuilder(framework, consumer)
     native = BootstrapNativePlanner()
     factory = BootstrapFactory()
+    cuda_resolver = BootstrapCudaResolver()
     profile = ClusterProfile(
         "gpu",
         transport="ssh",
@@ -442,7 +462,7 @@ def test_bootstrap_project_installs_consumer_wheel_and_native_plan(tmp_path: Pat
         ClusterCatalog({"gpu": profile}),
         factory,  # type: ignore[arg-type]
         tmp_path / "control",
-        BootstrapCudaResolver(),  # type: ignore[arg-type]
+        cuda_resolver,  # type: ignore[arg-type]
         builder,  # type: ignore[arg-type]
         BootstrapRuntimeResolver(),  # type: ignore[arg-type]
         native,  # type: ignore[arg-type]
@@ -452,6 +472,7 @@ def test_bootstrap_project_installs_consumer_wheel_and_native_plan(tmp_path: Pat
 
     assert builder.project_calls == [project.resolve()]
     assert native.projects == [project.resolve()]
+    assert cuda_resolver.target_versions == ["3.10.16"]
     assert result.native_environment is not None
     assert result.native_environment["required_executables"] == ["mmseqs", "foldseek"]
     bundle = factory.environment.bundles[-1]
@@ -465,6 +486,8 @@ def test_bootstrap_project_installs_consumer_wheel_and_native_plan(tmp_path: Pat
     before_calls = list(native.projects)
     dry = service.bootstrap("gpu", project=project, dry_run=True)
     assert dry.planned
+    assert dry.pytorch is not None and dry.pytorch["status"] == "pending-native-plan"
+    assert cuda_resolver.target_versions == ["3.10.16", "3.10.16"]
     assert dry.native_environment is not None
     assert dry.native_environment["platform"] == "linux-64"
     assert "connectivity" in dry.native_environment

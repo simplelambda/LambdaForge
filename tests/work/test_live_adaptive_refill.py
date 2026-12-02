@@ -139,16 +139,17 @@ def test_generic_metric_steps_reach_resource_admission_without_history_scan(tmp_
 def test_adaptive_child_caps_inherited_aggregate_thread_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from lambdaforge.training.orchestration.ProcessGuard import ProcessGuard
+    from lambdaforge.runtime.ProcessGuard import ProcessGuard
+    from lambdaforge.work import run_executor
 
     seen: list[dict[str, Any]] = []
-    monkeypatch.setattr(runner.multiprocessing, "parent_process", lambda: object())
+    monkeypatch.setattr(run_executor.multiprocessing, "parent_process", lambda: object())
     monkeypatch.setattr(
         ProcessGuard,
         "configure_cpu_thread_limits",
         lambda self, **kwargs: seen.append(kwargs),
     )
-    monkeypatch.setattr(runner, "_execute_run_inner", lambda value: "result")
+    monkeypatch.setattr(run_executor, "_execute_run_inner", lambda value: "result")
     monkeypatch.setenv("OMP_NUM_THREADS", "36")
     assert (
         runner._execute_run(
@@ -160,6 +161,6 @@ def test_adaptive_child_caps_inherited_aggregate_thread_budget(
         == "result"
     )
     assert seen == [{"torch_threads": 4, "interop_threads": 1, "override_env": True}]
-    monkeypatch.setattr(runner.multiprocessing, "parent_process", lambda: None)
+    monkeypatch.setattr(run_executor.multiprocessing, "parent_process", lambda: None)
     runner._execute_run({"hpo_metrics_path": "unused.jsonl"})
     assert len(seen) == 1  # Embedded/controller execution must not change native thread pools.

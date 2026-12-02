@@ -11,6 +11,10 @@ Inspect installed help first. These commands are metadata/planning; parsing them
 
 Use list_clusters/get_cluster for cached profile inspection, then request get_cluster_resources only for the selected host.
 
+Managed preparation evaluates dependency markers on the selected target Python and inspects
+matching wheel metadata. Report unresolved dependency metadata before approving preparation.
+A GPU grant alone does not require PyTorch.
+
 ## Decision cases
 
 | Situation | Native interpretation / next step |

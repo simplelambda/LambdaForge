@@ -61,7 +61,7 @@ Metadata listings must not open checkpoint, model, dataset-asset or artifact byt
 
 ## Operational safety
 
-Use the same domain services for CLI, Textual, Python facades and MCP.
+Use the same domain services for CLI, Python facades and MCP.
 Do not parse human CLI output or run CLI subprocesses as a backend adapter.
 Respect native scheduler ceilings, leases, locks, path ownership and cancellation guarantees.
 GPU grants are provider-owned: never broaden inherited tokens or invent physical devices.
@@ -97,14 +97,17 @@ Consult `docs/ai/IMPLEMENTATION.md` for honest integration acceptance and remain
 | Work lifecycle, outputs, logging | `docs/MANUAL.md#guide-work-results`; detailed contracts § Writing Work |
 | YAML, seeds, conditional studies | `docs/MANUAL.md#guide-conditional-studies`; native WorkConfig/ParameterSpace |
 | HPO, scientific planning, ARI | Detailed contracts § YAML composition and studies |
-| Study analysis or HTML | Detailed contracts § Study Analysis and console; analysis/ and outputs |
+| Study analysis or HTML | Detailed contracts § Study Analysis; analysis/ and outputs |
 | Recovery, state, cancellation | `docs/MANUAL.md#guide-operational-reliability`; work/recovery and lifecycle |
 | Providers, Fleet, ownership | Detailed contracts § Control-plane invariants; provider tests |
 | Dataset reconstruction | `docs/MANUAL.md#guide-dataset-reconstruction`; native registry/publisher/verifier |
 | Products and historical evidence | `docs/MANUAL.md#guide-products`, `docs/MANUAL.md#guide-work-results` |
-| Neural or clustering component | Manual model catalog; detailed neural/clustering contracts |
-| Console and lazy data loading | Detailed console contracts; tui/services and read models |
-| Agents, MCP, memory, Skills | `docs/MANUAL.md#guide-integration`, packaged specialized Skills |
+| Neural or clustering component | Delegated to `LambdaModels` (`integrations/lambdamodels/`); never duplicate in Forge |
+| Learning engines, losses, metrics | Delegated to `LambdaTrain` (`integrations/lambdatrain/`); see `.agents/skills/learning-integration/SKILL.md` |
+| Public API, HTTP, Studio backend | `src/lambdaforge/api/`; see `.agents/skills/public-api-security/SKILL.md` |
+| General artifacts & transfers | `src/lambdaforge/artifacts/`; see `.agents/skills/artifacts-transfers/SKILL.md` |
+| Managed environments, wheelhouses, PyTorch policy | `src/lambdaforge/controlplane/`; see `.agents/skills/environment-deployment/SKILL.md` |
+| Agents, MCP, memory, Skills | `docs/MANUAL.md#guide-integration`, `.agents/skills/`, packaged consumer Skills |
 
 The detailed reference is `docs/ai/FRAMEWORK_CONTRACTS.md`; retain its task-specific rules.
 `docs/MANUAL.md` contains API details. Prefer one relevant section over the whole document.

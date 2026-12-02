@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib.metadata import distribution
 from pathlib import Path
 from typing import Any
@@ -13,6 +13,19 @@ from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import Version
 
 from lambdaforge.controlplane.TlsTrust import TlsTrust
+
+# Equivalent to packaging.markers.default_environment(), using only the target stdlib.
+MARKER_ENVIRONMENT_EXPRESSION = (
+    "{'implementation_name':sys.implementation.name,"
+    "'implementation_version':'.'.join(map(str, sys.implementation.version[:3]))"
+    "+('' if sys.implementation.version.releaselevel=='final' else "
+    "sys.implementation.version.releaselevel[0]+str(sys.implementation.version.serial)),"
+    "'os_name':os.name,'platform_machine':platform.machine(),"
+    "'platform_release':platform.release(),'platform_system':platform.system(),"
+    "'platform_version':platform.version(),'python_full_version':platform.python_version(),"
+    "'platform_python_implementation':platform.python_implementation(),"
+    "'python_version':'.'.join(platform.python_version_tuple()[:2]),'sys_platform':sys.platform}"
+)
 
 
 class NoCompatiblePythonRuntimeError(RuntimeError):
@@ -101,6 +114,7 @@ class PythonRuntime:
     action: str
     package_fingerprint: str | None = None
     tls_trust: TlsTrust | None = None
+    marker_environment: Mapping[str, str] | None = field(default=None, compare=False, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
         """Return identity-safe runtime evidence."""

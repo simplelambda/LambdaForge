@@ -12,7 +12,7 @@ import string
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from lambdaforge.metrics.MetricRegistry import MetricRegistry
+from lambdaforge.analysis.MetricRegistry import MetricRegistry
 
 SEMANTICS_VERSION = 1
 _FIELDS = {

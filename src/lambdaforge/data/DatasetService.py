@@ -17,6 +17,7 @@ from typing import Any
 from uuid import uuid4
 
 from lambdaforge.controlplane.ClusterCatalog import ClusterCatalog
+from lambdaforge.controlplane.ClusterProfile import ClusterProfile
 from lambdaforge.controlplane.ControlPlaneFactory import ControlPlaneFactory
 from lambdaforge.controlplane.JobService import JobService
 from lambdaforge.controlplane.SecretRedactor import SecretRedactor
@@ -37,7 +38,6 @@ from lambdaforge.data.errors import (
     DatasetResolutionError,
     InvalidDatasetPublicationError,
     MissingDatasetPlacementError,
-    MissingManagedEnvironmentError,
     OfflineClusterError,
     UnknownDatasetError,
     UnsafeDatasetOperationError,
@@ -1409,7 +1409,7 @@ class DatasetService:
             destination,
             route,
             source_root=placement.root,
-            target_options={"root": target.storage.dataset_root, "record": record.to_dict()},
+            target_options={"root": self._dataset_root(target), "record": record.to_dict()},
             site_password=site_password,
         )
         needs_relay = selected_route == "controller-stream"
@@ -1502,29 +1502,10 @@ class DatasetService:
         return select_route(self, source, destination, route)[0]
 
     @staticmethod
-    def _site_ssh(target: Any, command: tuple[str, ...]) -> tuple[str, ...]:
-        return (
-            "ssh",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            "ForwardAgent=no",
-            "-o",
-            "IdentityAgent=none",
-            "-o",
-            "ConnectTimeout=8",
-            "-o",
-            "ServerAliveInterval=15",
-            "-o",
-            "ServerAliveCountMax=3",
-            "-p",
-            str(target.port),
-            f"{target.user}@{target.host}" if target.user else str(target.host),
-            "--",
-            shlex.join(command),
-        )
+    def _site_ssh(target: ClusterProfile, command: tuple[str, ...]) -> tuple[str, ...]:
+        from lambdaforge.data.DatasetTransferRouting import site_ssh
+
+        return site_ssh(target, command)
 
     def _remote_profile(
         self,
@@ -1592,11 +1573,7 @@ class DatasetService:
         assert target.storage is not None
         if target.transport == "local" and target.storage.dataset_root is not None:
             target = replace(
-                target,
-                storage=replace(
-                    target.storage,
-                    dataset_root=str(Path(target.storage.dataset_root).expanduser().absolute()),
-                ),
+                target, storage=replace(target.storage, dataset_root=self._dataset_root(target))
             )
         assert target.storage is not None
         if target.storage.dataset_root is None:
@@ -2112,6 +2089,16 @@ class DatasetService:
             None,
         )
 
+    def _dataset_root(self, profile: ClusterProfile) -> str | None:
+        """Anchor local transfer roots to the project without following symbolic links."""
+        assert profile.storage is not None
+        root = profile.storage.dataset_root
+        if root is None or profile.transport != "local":
+            return root
+        project = self.clusters.project
+        base = project.root if project is not None else Path.cwd()
+        return str(base / Path(root).expanduser())
+
     def _candidate_roots(
         self,
         record: DatasetRecord,
@@ -2124,11 +2111,10 @@ class DatasetService:
         for placement in (target_placement, controller_placement):
             if placement is not None and placement.root not in roots:
                 roots.append(placement.root)
-        profile = self.clusters.get(cluster)
-        assert profile.storage is not None
-        if profile.storage.dataset_root is not None:
+        managed_root = self._dataset_root(self.clusters.get(cluster))
+        if managed_root is not None:
             expected = str(
-                PurePosixPath(profile.storage.dataset_root)
+                PurePosixPath(managed_root)
                 / record.name
                 / record.version
                 / record.dataset_id.removeprefix("sha256:")[:16]
@@ -2216,15 +2202,6 @@ class DatasetService:
         return values[0]
 
     def _python(self, cluster: str, transport: Any) -> str:
-        profile = self.clusters.get(cluster)
-        assert profile.storage is not None
-        if profile.environment != "managed":
-            return profile.python
-        pointer = PurePosixPath(profile.storage.state_root) / "active-environment"
-        result = transport.run(("cat", str(pointer)), timeout=15.0)
-        if result.returncode or not result.stdout.strip():
-            legacy = PurePosixPath(profile.workspace) / ".lambdaforge" / "active-environment"
-            result = transport.run(("cat", str(legacy)), timeout=15.0)
-        if result.returncode or not result.stdout.strip():
-            raise MissingManagedEnvironmentError(cluster)
-        return result.stdout.strip()
+        from lambdaforge.data.DatasetTransferRouting import transfer_python
+
+        return transfer_python(self.clusters.get(cluster), transport)

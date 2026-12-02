@@ -15,7 +15,6 @@ from lambdaforge.controlplane.jobs import JobRecord, JobState
 from lambdaforge.controlplane.JobService import JobService
 from lambdaforge.controlplane.JobStore import JobStore
 from lambdaforge.ProjectContext import ProjectContext
-from lambdaforge.tui.RecentWorkStore import RecentWorkStore
 from lambdaforge.work.ResultStore import ResultStore
 
 
@@ -162,24 +161,14 @@ def test_legacy_remote_job_retains_its_paths_after_project_scoping(tmp_path: Pat
     assert jobs.job_root(saved) == "/previous/jobs"
 
 
-def test_recents_and_results_remain_project_local_from_subdirectories(
+def test_results_remain_project_local_from_subdirectories(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     first, second = project(tmp_path / "a"), project(tmp_path / "b")
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.chdir(first.root)
-    a = RecentWorkStore()
-    a.remember(first.root / "experiments" / "work.yaml")
-    monkeypatch.chdir(second.root)
-    b = RecentWorkStore()
-    b.remember(second.root / "experiments" / "work.yaml")
-    assert len(b.items()) == 1
-    assert len(a.items()) == 1
-    assert a.items()[0]["path"] != b.items()[0]["path"]
-    assert a.path.parent.name == first.project_id
-    assert b.path.parent.name == second.project_id
     monkeypatch.chdir(first.root / "experiments")
     assert ResultStore().root == first.root / ".lambdaforge" / "runs"
+    monkeypatch.chdir(second.root / "experiments")
+    assert ResultStore().root == second.root / ".lambdaforge" / "runs"
 
 
 def test_project_cli_reports_identity_without_creating_state(

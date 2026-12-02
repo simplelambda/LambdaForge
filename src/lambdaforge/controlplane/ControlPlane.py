@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
@@ -18,6 +19,7 @@ from lambdaforge.controlplane.ControlPlaneFactory import ControlPlaneFactory
 from lambdaforge.controlplane.CudaCompatibilityResolver import (
     CudaCompatibilityResolver,
     NoCompatibleTorchWheelError,
+    target_requires_pytorch,
 )
 from lambdaforge.controlplane.ExecutionBundle import ExecutionBundle
 from lambdaforge.controlplane.ExecutionBundleBuilder import ExecutionBundleBuilder
@@ -91,6 +93,7 @@ class ControlPlane:
         entrypoint_builder: Callable[[PreparedWork], Sequence[str]] | None = None,
         input_bindings: Mapping[str, Any] | None = None,
         result_dependency_pins: Mapping[str, Any] | None = None,
+        execution_root: str | Path | None = None,
     ) -> tuple[JobHandle, ExecutionBundle]:
         """Build/cache a bundle, stage it and submit the normal remote run command."""
         from lambdaforge.controlplane.ResultDependencyPlanner import ResultDependencyPlanner
@@ -117,6 +120,7 @@ class ControlPlane:
                 input_bindings=input_bindings,
                 preparation=preparation,
                 result_planner=planner,
+                execution_root=execution_root,
             )
 
     def _submit(
@@ -135,6 +139,7 @@ class ControlPlane:
         input_bindings: Mapping[str, Any] | None,
         preparation: ExitStack,
         result_planner: ResultDependencyPlanner,
+        execution_root: str | Path | None = None,
     ) -> tuple[JobHandle, ExecutionBundle]:
         """Native preparation with exact GC references retained until provider hand-off."""
         notify = progress or (lambda _phase: None)
@@ -189,29 +194,10 @@ class ControlPlane:
                 pinned_datasets = reservation.metadata.get("dataset_input_ids")
                 if pinned_datasets is not None and pinned_datasets != dataset_ids:
                     raise ValueError("Dataset content changed since submission was enqueued.")
+        project = self._project_root(Path(config_path).resolve().parent)
         gpu_mode = profile.gpu_access.effective_mode(profile.scheduler)
         if request.gpu_count > 0 and gpu_mode == "command":
             profile.gpu_access.require_owned_reservation_contract()
-        resolution_profile = profile
-        if request.gpu_count == 0:
-            resolution_profile = replace(
-                profile, pytorch=TorchInstallationPolicy(profile.pytorch.channel, False)
-            )
-        if request.gpu_count > 0:
-            if profile.pytorch.channel == "cpu" or profile.pytorch.require_cuda is False:
-                raise ValueError(
-                    f"Work resources request {request.gpu_count} GPU(s), but cluster "
-                    f"{cluster!r} explicitly permits only a CPU PyTorch environment. Set "
-                    "pytorch.channel=auto (or a compatible CUDA channel) and "
-                    "pytorch.require_cuda=true."
-                )
-            # A concrete scientific GPU request is stronger than profile-level ``auto``.  A
-            # failed site launcher/probe must never be interpreted as permission to build a CPU
-            # environment and submit a job that can only fail later.
-            resolution_profile = replace(
-                profile,
-                pytorch=TorchInstallationPolicy(profile.pytorch.channel, True),
-            )
         if not dry_run and not allow_duplicate:
             execution_target = cluster
             if reserved_job_id is not None:
@@ -252,7 +238,6 @@ class ControlPlane:
         torch_plan = None
         native_plan: NativeEnvironmentPlan | None = None
         environment_cleanup: Mapping[str, Any] | None = None
-        project = self._project_root(Path(config_path).resolve().parent)
         native_specification = NativeEnvironmentSpecification.discover(project)
         if transport is not None and profile.environment == "managed":
             notify("runtime")
@@ -293,9 +278,60 @@ class ControlPlane:
                         f"provisioned yet ({runtime.version}). Inspect with 'lf clusters bootstrap "
                         f"{cluster} --dry-run', then bootstrap the cluster before planning work."
                     )
+                if native_specification is not None:
+                    if dry_run:
+                        native_plan = self.native_planner.cached_plan(
+                            native_specification,
+                            runtime,
+                        )
+                        if native_plan is None:
+                            raise RuntimeError(
+                                "This run plan requires a prepared exact native package solve. "
+                                f"Run 'lf clusters bootstrap {cluster} --project "
+                                f"{project} --dry-run', then bootstrap without --dry-run."
+                            )
+                    else:
+                        native_plan = self.native_planner.plan(
+                            native_specification,
+                            profile,
+                            transport,
+                            runtime,
+                        )
+                target_version = native_plan.python_version if native_plan is not None else None
+                if not target_requires_pytorch(
+                    project,
+                    profile,
+                    transport,
+                    runtime=runtime,
+                    target_python_version=target_version,
+                ):
+                    break
+                if request.gpu_count and (
+                    profile.pytorch.channel == "cpu" or profile.pytorch.require_cuda is False
+                ):
+                    raise ValueError(
+                        f"Work resources request {request.gpu_count} GPU(s), but cluster "
+                        f"{cluster!r} explicitly permits only a CPU PyTorch environment. Set "
+                        "pytorch.channel=auto (or a compatible CUDA channel) and "
+                        "pytorch.require_cuda=true."
+                    )
+                # Only a target with an active PyTorch requirement needs a backend policy.
+                resolution_profile = replace(
+                    profile,
+                    pytorch=TorchInstallationPolicy(
+                        profile.pytorch.channel, bool(request.gpu_count)
+                    ),
+                )
                 try:
                     torch_plan = self.cuda_resolver.resolve(
-                        resolution_profile, transport, python_executable=runtime.executable
+                        resolution_profile,
+                        transport,
+                        python_executable=runtime.executable,
+                        **(
+                            {"target_python_version": target_version}
+                            if target_version not in {None, runtime.version}
+                            else {}
+                        ),
                     )
                     break
                 except NoCompatibleTorchWheelError:
@@ -303,29 +339,10 @@ class ControlPlane:
                     if profile.runtime_policy.strategy == "existing":
                         raise
             effective_profile = replace(
-                resolution_profile,
+                profile,
                 python=runtime.executable,
                 python_runtime=PythonRuntimePolicy("existing", runtime.executable),
             )
-            if native_specification is not None:
-                if dry_run:
-                    native_plan = self.native_planner.cached_plan(
-                        native_specification,
-                        runtime,
-                    )
-                    if native_plan is None:
-                        raise RuntimeError(
-                            "This read-only run plan needs an exact native package solve that has "
-                            f"not been prepared. Run 'lf clusters bootstrap {cluster} --project "
-                            f"{project} --dry-run', then bootstrap without --dry-run."
-                        )
-                else:
-                    native_plan = self.native_planner.plan(
-                        native_specification,
-                        profile,
-                        transport,
-                        runtime,
-                    )
         notify("bundle")
         bundle = self.bundles.build(
             config_path,
@@ -336,14 +353,14 @@ class ControlPlane:
             dependency_policy=(
                 {
                     "python_runtime": runtime.to_dict(),
-                    "pytorch": torch_plan.to_dict(),
+                    **({"pytorch": torch_plan.to_dict()} if torch_plan is not None else {}),
                     **(
                         {"native_environment": native_plan.to_dict()}
                         if native_plan is not None
                         else {}
                     ),
                 }
-                if torch_plan is not None and runtime is not None
+                if runtime is not None
                 else None
             ),
         )
@@ -362,11 +379,80 @@ class ControlPlane:
         if transport is not None and bundle.product_inputs:
             notify("inputs")
             self._verify_product_inputs(transport, effective_profile, bundle.product_inputs)
+        placed_artifacts: tuple[Any, ...] = ()
+        if not dry_run and project is not None:
+            from lambdaforge.work.config import WorkConfig
+
+            cfg_for_artifacts = WorkConfig.from_yaml(config_path)
+            referenced_artifacts: list[str] = []
+
+            def _scan_artifacts(obj: Any) -> None:
+                if isinstance(obj, Mapping):
+                    if set(obj) == {"artifact"}:
+                        aid = str(obj["artifact"]).strip()
+                        if aid and aid not in referenced_artifacts:
+                            referenced_artifacts.append(aid)
+                    else:
+                        for v in obj.values():
+                            _scan_artifacts(v)
+                elif isinstance(obj, list):
+                    for item in obj:
+                        _scan_artifacts(item)
+
+            for lvl in cfg_for_artifacts.levels:
+                for run_def in lvl.runs:
+                    _scan_artifacts(run_def.parameters)
+
+            if referenced_artifacts:
+                from lambdaforge.artifacts.placement import DataPlacementService
+                from lambdaforge.artifacts.service import ArtifactService
+                from lambdaforge.artifacts.transfers import TransferService
+
+                notify("inputs")
+                art_svc = ArtifactService(project / ".lambdaforge" / "artifacts")
+                tr_svc = TransferService.from_cluster_catalog(
+                    art_svc, self.catalog, factory=self.factory
+                )
+                target_root: str | Path = (
+                    (project / ".lambdaforge" / "materialized-artifacts")
+                    if cluster == "local"
+                    else str(PurePosixPath(storage.cache_root) / "artifacts")
+                )
+                placed_artifacts = DataPlacementService(art_svc, tr_svc).ensure_placed(
+                    referenced_artifacts,
+                    target_endpoint=cluster,
+                    target_root=target_root,
+                )
         work_dir: str | Path
         if cluster == "local":
             work_dir = Path(config_path).resolve().parent
             pinned_arguments = tuple(run_arguments)
             local_prefix = profile.command_prefix
+            env_overrides: list[str] = []
+            if placed_artifacts and project is not None:
+                reserved_job_id = reserved_job_id or JobService.new_id()
+                job_bindings_dir = project / ".lambdaforge" / "jobs" / reserved_job_id
+                job_bindings_dir.mkdir(parents=True, exist_ok=True)
+                local_bindings_path = job_bindings_dir / "artifact-bindings.json"
+                local_bindings_path.write_text(
+                    json.dumps(
+                        {item.artifact_id: item.to_dict() for item in placed_artifacts},
+                        indent=2,
+                        sort_keys=True,
+                    ),
+                    encoding="utf-8",
+                )
+                env_overrides.append(
+                    f"LAMBDAFORGE_ARTIFACT_BINDINGS_PATH={local_bindings_path}"
+                )
+            if execution_root is not None:
+                env_overrides.append(f"LAMBDAFORGE_RUN_ROOT={Path(execution_root).resolve()}")
+            if project is not None:
+                existing_pp = os.environ.get("PYTHONPATH", "")
+                pp_entries = [str(project)]
+                if existing_pp:
+                    pp_entries.append(existing_pp)
+                env_overrides.append(f"PYTHONPATH={os.pathsep.join(pp_entries)}")
             if bundle.product_inputs or bundle.result_inputs:
                 pinned_arguments = (
                     *pinned_arguments,
@@ -375,11 +461,11 @@ class ControlPlane:
                 )
             if bundle.result_inputs:
                 result_project = project or Path(config_path).resolve().parent
-                local_prefix = (
-                    *local_prefix,
-                    "env",
-                    f"LAMBDAFORGE_RESULT_INPUT_ROOT={result_project / '.lambdaforge/runs'}",
+                env_overrides.append(
+                    f"LAMBDAFORGE_RESULT_INPUT_ROOT={result_project / '.lambdaforge/runs'}"
                 )
+            if env_overrides and os.name == "posix":
+                local_prefix = (*local_prefix, "env", *env_overrides)
             command = self._command(
                 local_prefix,
                 profile.python,
@@ -616,6 +702,38 @@ class ControlPlane:
             reserved_job_id = reserved_job_id or JobService.new_id()
             binding_path = tool_service.bind_job(profile, transport, reserved_job_id, tool_bindings)
             command = ("env", f"LAMBDAFORGE_TOOL_RUNTIMES_PATH={binding_path}", *command)
+        if placed_artifacts and not dry_run and cluster != "local":
+            assert transport is not None and profile.storage is not None
+            reserved_job_id = reserved_job_id or JobService.new_id()
+            remote_job_dir = PurePosixPath(profile.storage.job_root) / reserved_job_id
+            remote_bindings_path = str(remote_job_dir / "artifact-bindings.json")
+            bindings_payload = json.dumps(
+                {item.artifact_id: item.to_dict() for item in placed_artifacts},
+                indent=2,
+                sort_keys=True,
+            )
+            written = transport.run(
+                (
+                    executable,
+                    "-c",
+                    "import os, sys; from pathlib import Path; "
+                    "p = Path(sys.argv[1]); p.parent.mkdir(parents=True, exist_ok=True); "
+                    "tmp = p.with_suffix('.tmp'); tmp.write_text(sys.argv[2], encoding='utf-8'); "
+                    "os.replace(tmp, p)",
+                    remote_bindings_path,
+                    bindings_payload,
+                )
+            )
+            if written.returncode:
+                raise RuntimeError(
+                    f"Could not stage Job artifact bindings on {cluster!r}: "
+                    f"{written.stderr.strip()}"
+                )
+            command = (
+                "env",
+                f"LAMBDAFORGE_ARTIFACT_BINDINGS_PATH={remote_bindings_path}",
+                *command,
+            )
         if dataset_ids:
             from lambdaforge.work.dataset_inputs import SNAPSHOT_VARIABLE
 
@@ -671,6 +789,19 @@ class ControlPlane:
                     ),
                     "environment_cleanup": environment_cleanup,
                     "target_capacity": target_capacity,
+                    "resources": request.to_dict(),
+                    "rerun": "--rerun" in run_arguments,
+                    **(
+                        {"execution_root": str(Path(execution_root).resolve())}
+                        if execution_root is not None
+                        else {}
+                    ),
+                    **({"project_root": str(project)} if project is not None else {}),
+                    **(
+                        {"project_id": self.catalog.project.project_id}
+                        if self.catalog.project is not None
+                        else {}
+                    ),
                 },
                 job_id=reserved_job_id,
                 group_id=group_id,

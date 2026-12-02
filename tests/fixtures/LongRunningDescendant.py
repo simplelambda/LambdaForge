@@ -9,7 +9,7 @@ from pathlib import Path
 
 import psutil
 
-from lambdaforge.training.orchestration.ProcessGuard import ProcessGuard
+from lambdaforge.runtime.ProcessGuard import ProcessGuard
 
 
 class LongRunningDescendant:

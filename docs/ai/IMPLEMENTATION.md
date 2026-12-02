@@ -2,6 +2,53 @@
 
 [Resumen técnico en español](IMPLEMENTATION.es.md).
 
+## Alpha preparation
+
+The current development release uses configured direct artifact routing, endpoint-side
+publication checks and target-runtime backend planning.
+
+Verification used CPython 3.10.20, a writable temporary directory, offline pip settings
+and CPU-only fixtures. LambdaTrain and LambdaModels source were read as test inputs.
+Collected 2,441 tests with no errors. The recent acceptance run passed 58 tests, the
+affected transfer/deployment/process run passed 91, and the retained interfaces run
+passed 603 with six optional skips. These runs overlap. Peer push/pull used a local SSH
+command shim and disposable endpoint directories. SLURM verification remains physical
+acceptance work. Ruff and the CI-scoped mypy check with the changed interfaces passed.
+
+The broader Work/HPO and complete control-plane runs are not certified. A retained
+adaptive Work fixture rejects the current `default_dispatcher` argument. Whole-package
+mypy reported errors outside the scoped verification. Reconcile the legacy Work/HPO
+fixtures and rerun the broader suites before publication. Optional MCP/HTTP SDK and
+password-authentication protocol checks were skipped for unavailable dependencies.
+
+Fleet recovery/migration, distributed checkpoint/fidelity continuation and distributed export
+remain unsupported. Keep the 0.19.0 version until the maintainer authorizes a release.
+
+<a id="single-cluster-smoke-checklist"></a>
+
+### Authorized single-cluster SSH/SLURM smoke checklist
+
+1. Use a disposable project, a reviewed single-cluster profile and dedicated remote roots.
+   Record the wheel hash, profile, scheduler and target Python. Run `lf clusters test CLUSTER`
+   and `lf clusters bootstrap CLUSTER --project . --dry-run --json`.
+2. After authorization, bootstrap the profile. Submit a tiny CPU-only Work with
+   `lf run CONFIG --on CLUSTER --wait-for-submit --json`. Retain the exact Work, Job and
+   scheduler IDs and verify terminal success, logs, metrics, output checksums and provenance.
+3. Transfer a small immutable fixture through the ordinary controller upload/download route.
+   Verify the destination hash, identical retry and rejection of a conflicting destination.
+   Check absolute paths under the dedicated roots.
+4. Cancel a separate short-lived fixture Job and verify process or SLURM allocation exit.
+   Preview same-placement retry with `lf retry JOB --dry-run --json` and check its owner and
+   preserved Run identity. Review `lf clean --on CLUSTER` before any authorized cleanup.
+
+Physical peer push/pull needs two approved SSH endpoints and a separate check. This checklist covers
+one cluster. No physical cluster tests were run for this preparation.
+
+## Historical implementation entries
+
+The entries below record earlier versions and local experiments. Commands and components
+described there may have been retired. Use the current manual for active instructions.
+
 This is the implementation ledger, not a claim that the complete integration has shipped.
 Baseline: LambdaForge 0.18.0, HEAD `56c48957b448a6f631e606188687e4b57b6bf4d3`,
 including the existing uncommitted operational-reliability changes. No live cluster, WISDOM
@@ -2341,8 +2388,8 @@ claimed. The memory preflight accounts for POT's per-iteration transport logging
 - The optional POT CI job now requests its clustering extra explicitly and includes the new
   numerical/native-resume tests and standalone example. GitHub CI was **not** launched/observed.
 
-Public contracts/examples are in [the FGW matrix section](../MANUAL.md#fgw-blocks) and
-[barycenter section](../MANUAL.md#fgw-barycenters), with Spanish counterparts in the same single
+Public contracts/examples are in [the FGW matrix section](../MANUAL.md#13-clustering) and
+[barycenter section](../MANUAL.md#13-clustering), with Spanish counterparts in the same single
 manual structure. Changelog remains Unreleased; release version is unchanged. Final wheel-artifact
 smoke: the rebuilt 0.19.0 wheel was imported directly with cwd `/tmp`, asserting its module paths
 come from `.whl`, sharing only existing numerical dependencies and the temporary POT target.
@@ -2455,7 +2502,7 @@ algorithm P7–P12 acceptance work remains pending as recorded above, not folded
 
 Implemented only the missing public interfaces from the follow-up request; no WISDOM/thesis
 edits, cluster contact, scientific Jobs, dependency installation, automatic commit or release bump.
-The [public capability matrix and exact signatures](../MANUAL.md#graph-operator-controls) distinguish
+The [public capability matrix and exact signatures](../MANUAL.md#14-learning-and-model-integration) distinguish
 existing equations from new composition boundaries, with the same Spanish section.
 
 - GCN/GraphSAGE optional signed aligned message weights preserve original topological degrees

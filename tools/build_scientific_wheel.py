@@ -22,20 +22,16 @@ ROOT = Path(__file__).resolve().parents[1]
 def build(destination: Path, *, epoch: int = 315532800) -> dict[str, object]:
     destination = destination.absolute()
     destination.mkdir(parents=True, exist_ok=True)
-    # Fresh metadata belongs to this working tree, not its last commit or an editable install.
-    from build_operation_catalog import SOURCE
-    from build_operation_catalog import build as catalog
-
-    declared = json.loads((SOURCE / "catalog/native.json").read_text())
-    if declared != json.loads(json.dumps(catalog())):
-        raise ValueError("Regenerate native.json with tools/build_operation_catalog.py first.")
     from build_cluster_schema import build as cluster_schema
 
-    profile_schema = json.loads((SOURCE / "schemas/cluster-profile-v1.json").read_text())
+    source = ROOT / "src" / "lambdaforge"
+    profile_schema = json.loads((source / "schemas/cluster-profile-v1.json").read_text())
     if profile_schema != cluster_schema():
         raise ValueError(
             "Regenerate cluster-profile-v1.json with tools/build_cluster_schema.py first."
         )
+    sys.path.insert(0, str(ROOT / "src"))
+    from lambdaforge._version import VERSION as framework_version
     env = {
         **os.environ,
         "SOURCE_DATE_EPOCH": str(epoch),
@@ -57,7 +53,7 @@ def build(destination: Path, *, epoch: int = 315532800) -> dict[str, object]:
     content = hashlib.sha256(json.dumps(members, sort_keys=True).encode()).hexdigest()
     receipt: dict[str, object] = {
         "receipt_version": "scientific-wheel-v1",
-        "framework_version": declared["framework_version"],
+        "framework_version": framework_version,
         "head": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
         "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)),
         "source_date_epoch": epoch,

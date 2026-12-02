@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
 
 if TYPE_CHECKING:
+    from lambdaforge.runtime.EffectiveResourceGrant import EffectiveResourceGrant
     from lambdaforge.work.cache import WorkCache
     from lambdaforge.work.checkpoints import CheckpointCollection
     from lambdaforge.work.models import (
@@ -162,6 +163,11 @@ class Work:
     def resources(self) -> WorkResources:
         """Immutable requested resources for this Run."""
         return self._bound().resources
+
+    @property
+    def resource_grant(self) -> EffectiveResourceGrant:
+        """Authoritative effective process resource allocation bound by WorkRuntime."""
+        return self._bound().resource_grant
 
     @property
     def seed(self) -> int | None:

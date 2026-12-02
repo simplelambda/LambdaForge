@@ -1,4 +1,4 @@
-"""Reproducible post-study analysis shared by CLI and Research Console."""
+"""Reproducible post-study analysis shared by the CLI and Python APIs."""
 
 from typing import TYPE_CHECKING
 

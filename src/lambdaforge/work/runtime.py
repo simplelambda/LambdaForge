@@ -9,7 +9,7 @@ import multiprocessing
 import os
 import sys
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -19,6 +19,10 @@ from types import MappingProxyType
 from typing import Any, TypeVar, cast
 
 from lambdaforge.hpo.ObjectiveUtility import ObjectiveUtility
+from lambdaforge.runtime.EffectiveResourceGrant import (
+    EffectiveResourceGrant,
+    resolve_effective_resource_grant,
+)
 from lambdaforge.work.cache import WorkCache
 from lambdaforge.work.checkpoints import CheckpointCollection
 from lambdaforge.work.managed import ManagedFile
@@ -155,7 +159,7 @@ class MetricCollection:
 
 
 class ProgressReporter:
-    """Persist optional current progress for job observation and the Research Console."""
+    """Persist optional current progress for Job observation."""
 
     def __init__(self, run_dir: Path) -> None:
         configured = os.environ.get("LAMBDAFORGE_PROGRESS_PATH")
@@ -238,6 +242,7 @@ class WorkRuntime:
     run_id: str
     attempt_id: str
     path_context: WorkPathContext
+    resource_grant: EffectiveResourceGrant = field(init=False)
     outputs: OutputCollection = field(init=False)
     metrics: MetricCollection = field(init=False)
     progress: ProgressReporter = field(init=False)
@@ -245,9 +250,21 @@ class WorkRuntime:
     tools: ToolService = field(init=False)
     map_counter: int = 0
     code_identity: Mapping[str, Any] = field(default_factory=dict)
+    effective_grant: EffectiveResourceGrant | None = None
+    granted_gpu_tokens: Sequence[str] | None = None
+    strict_resources: bool = False
 
     def __post_init__(self) -> None:
         self.inputs = MappingProxyType(dict(self.inputs))
+        if self.effective_grant is not None:
+            self.resource_grant = self.effective_grant
+        else:
+            self.resource_grant = resolve_effective_resource_grant(
+                self.resources,
+                accelerator="auto",
+                granted_gpu_tokens=self.granted_gpu_tokens,
+                strict=self.strict_resources,
+            )
         self.outputs = OutputCollection(self)
         self.metrics = MetricCollection(self.run_dir)
         self.progress = ProgressReporter(self.run_dir)

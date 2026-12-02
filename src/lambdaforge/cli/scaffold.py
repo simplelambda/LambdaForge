@@ -166,26 +166,61 @@ resources:
 """,
     }
     training_files = {
-        "src/my_project/training.py": '''"""Small ordinary training function."""
+        "src/my_project/training.py": '''"""Managed learning Work using LambdaTrain."""
 
-import lambdaforge as lf
-import torch
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+from lambdaforge.integrations.lambdatrain import LambdaTrainWork
 
 
-class Train(lf.Work):
-    """Replace this tiny loop with the project's real model and dataloaders."""
-    def run(self, hidden_dim: int, epochs: int = 2) -> dict[str, float]:
-        model = torch.nn.Sequential(torch.nn.Linear(4, hidden_dim), torch.nn.Linear(hidden_dim, 1))
-        optimizer = torch.optim.AdamW(model.parameters())
-        loss_value = 0.0
-        for epoch in range(epochs):
-            optimizer.zero_grad()
-            loss = model(torch.randn(8, 4)).square().mean()
-            loss.backward()
-            optimizer.step()
-            loss_value = float(loss.detach())
-            self.metrics.log("loss", loss_value, step=epoch, split="train")
-        return {"final_loss": loss_value, "seed": float(self.seed or 0)}
+class Train(LambdaTrainWork):
+    """Official LambdaTrain-backed learning Work inside LambdaForge's Work lifecycle."""
+
+    def build_data(self, **parameters: Any) -> Any:
+        from lambdatrain.data import ArrayDataAdapter, DataBundle
+
+        rng = np.random.default_rng(int(self.seed or 0))
+        x = rng.normal(size=(48, 4)).astype(np.float32)
+        y = (x[:, 0] > 0).astype(np.int64)
+        return DataBundle(
+            train=ArrayDataAdapter(x[:36], y[:36]),
+            val=ArrayDataAdapter(x[36:], y[36:]),
+        )
+
+    def build_model(self, model_spec: Any, **parameters: Any) -> Any:
+        if model_spec is not None:
+            return super().build_model(model_spec, **parameters)
+        import torch
+
+        hidden_dim = int(parameters.get("hidden_dim", 16))
+        return torch.nn.Sequential(
+            torch.nn.Linear(4, hidden_dim),
+            torch.nn.ReLU(),
+            torch.nn.Linear(hidden_dim, 2),
+        )
+
+    def run(self, hidden_dim: int = 16, epochs: int = 2) -> dict[str, Any]:
+        return super().run(
+            trainer={
+                "backend": "torch",
+                "max_epochs": epochs,
+                "batch_size": 12,
+                "seed": int(self.seed or 0),
+            },
+            objective={"loss": {"type": "cross_entropy"}},
+            metrics=[
+                {
+                    "name": "accuracy",
+                    "type": "multiclass.accuracy",
+                    "params": {"num_classes": 2},
+                }
+            ],
+            hidden_dim=hidden_dim,
+        )
 ''',
         "experiments/training.yaml": """name: baseline
 run: my_project.training.Train

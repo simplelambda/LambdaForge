@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing as mp
 import os
 import signal
 import threading
@@ -13,7 +14,8 @@ from pathlib import Path
 
 import psutil
 
-from lambdaforge.training import TrainingJob, TrainingOrchestrator
+from lambdaforge.runtime.ProcessGuard import ProcessGuard
+from lambdaforge.runtime.WindowsJobObject import WindowsJobObject
 from tests.fixtures.LongRunningProcessJob import LongRunningProcessJob
 
 
@@ -38,31 +40,21 @@ class OrchestratorSignalLauncher:
         )
         cls._start_signal_relay(parsed.state_dir)
 
-        orchestrator = TrainingOrchestrator(
-            start_method="spawn",
-            grace_seconds=parsed.grace_seconds,
-            poll_seconds=0.02,
-            cpu_threads_per_job=1,
-            cpu_interop_threads_per_job=1,
-            cpu_cores_per_job=None,
-        )
-        job = TrainingJob(
-            "long-running",
-            LongRunningProcessJob(
-                parsed.state_dir,
-                cooperative=parsed.cooperative,
-            ),
-        )
+        context = mp.get_context("spawn")
+        stop = context.Event()
+        guard = ProcessGuard()
+        guard.install_child_process_cleanup(parsed.grace_seconds, stop_event=stop)
+        job = LongRunningProcessJob(parsed.state_dir, cooperative=parsed.cooperative)
+        worker = context.Process(target=job, args=(stop, os.getpid(), parsed.grace_seconds))
+        container = WindowsJobObject()
+        worker.start()
         try:
-            exit_codes = orchestrator.run_scheduled([job], slots=[None])
-        except BaseException as error:
-            cls._write_json(
-                parsed.state_dir / "error.json",
-                {"type": type(error).__name__, "message": str(error)},
-            )
-            raise
-
-        cls._write_json(parsed.state_dir / "result.json", exit_codes)
+            if os.name == "nt" and not container.assign(worker.pid):
+                raise RuntimeError(f"Could not contain the test worker: {container.last_error}")
+            worker.join()
+            cls._write_json(parsed.state_dir / "result.json", {"long-running": worker.exitcode})
+        finally:
+            container.close()
         return 0
 
     @staticmethod

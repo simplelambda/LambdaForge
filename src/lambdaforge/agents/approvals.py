@@ -396,7 +396,7 @@ class ApprovalService:
         """TTY-only reviewer; redirected stdin cannot become an agent approval shortcut."""
         if not stdin.isatty() or not stderr.isatty():
             raise PermissionError(
-                "Approval requires a local interactive terminal or the Research Console."
+                "Approval requires a local interactive terminal."
             )
         proposal = self.inspect(request_id, include_arguments=True)
         from rich.console import Console

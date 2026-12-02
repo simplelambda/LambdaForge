@@ -30,21 +30,6 @@ def test_nvml_parent_and_mig_instance_are_not_double_counted_for_one_worker(monk
     assert not values and quality == "unavailable"
 
 
-def test_resource_charts_do_not_sum_mig_capacity_or_turn_missing_memory_into_zero():
-    pytest.importorskip("textual")
-    from lambdaforge.tui.widgets import ResourceDashboard
-
-    host = {
-        "gpus": [
-            {"parent_uuid": None, "memory_total_bytes": 80, "memory_used_bytes": 40},
-            {"parent_uuid": "GPU-one", "memory_total_bytes": 20, "memory_used_bytes": 5},
-        ]
-    }
-    assert ResourceDashboard._metric_values(host, {})["gpu"][0] == 50
-    host["gpus"][0]["memory_used_bytes"] = None
-    assert ResourceDashboard._metric_values(host, {})["gpu"][0] is None
-
-
 def test_legacy_chart_handles_missing_utilization_without_exception():
     from lambdaforge.cli.LiveJobMonitor import _gpu, _gpu_memory
 

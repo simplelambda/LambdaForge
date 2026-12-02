@@ -29,7 +29,7 @@ stop processes. Agent submission/recovery/deletion/Fleet cancellation remain uns
 
 For cancellation call `prepare_job_cancellation(job_id)`, then `request_job_cancellation(job_id)`.
 Request persistence does not stop the Job. A human inspects its exact provider binding and
-reviews through the Console or local TTY:
+reviews through the local TTY:
 
 ```bash
 lf ai approvals show approval-EXACT

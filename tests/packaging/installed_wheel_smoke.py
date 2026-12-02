@@ -8,8 +8,11 @@ import subprocess
 import sys
 from importlib.metadata import distribution
 from importlib.resources import files
+from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+from packaging.requirements import Requirement
 
 import lambdaforge
 from lambdaforge import Work
@@ -83,8 +86,9 @@ def main() -> None:
         and "/ai/" not in item.as_posix()
         and item.suffix == ".md"
     }
-    assert public_docs == {"MANUAL.md", "MANUAL.es.md"}, public_docs
-    assert not any(item.as_posix().endswith("clustering/algorithms.py") for item in installed_files)
+    assert public_docs == {"MANUAL.md", "MANUAL.es.md", "MIGRATION_PLAN.md"}, public_docs
+    for retired in ("clustering", "distances", "training", "nn", "tui", "data.samples", "etl"):
+        assert find_spec(f"lambdaforge.{retired}") is None, retired
     for relative in (
         "share/lambdaforge/AGENTS.md",
         "share/lambdaforge/AGENTS.es.md",
@@ -96,7 +100,6 @@ def main() -> None:
         "share/lambdaforge/SECURITY.es.md",
         "share/lambdaforge/examples/work.yaml",
         "share/lambdaforge/examples/sequence.yaml",
-        "share/lambdaforge/examples/fgw.py",
         "share/lambdaforge/docs/MANUAL.md",
         "share/lambdaforge/docs/MANUAL.es.md",
         "share/lambdaforge/docs/ai/IMPLEMENTATION.md",
@@ -117,13 +120,14 @@ def main() -> None:
         if entry.group == "console_scripts"
     }
     assert scripts["lf"] == scripts["lambdaforge"]
-    assert lambdaforge.__all__ == ["Work", "__version__", "clustering"]
-    from lambdaforge.distances import FusedGromovWassersteinDistance, StructuredMeasure
-
-    assert files("lambdaforge").joinpath("clustering/algorithms/KMeans.py").is_file()
-    assert FusedGromovWassersteinDistance is not None and StructuredMeasure is not None
-    requirements = installed.requires or ()
-    assert any("pot" in item.lower() and "optimal-transport" in item for item in requirements)
+    assert lambdaforge.__all__ == ["LambdaForgeAPI", "Work", "__version__"]
+    requirements = [Requirement(raw) for raw in installed.requires or ()]
+    heavy_core = {
+        requirement.name.lower()
+        for requirement in requirements
+        if requirement.marker is None or requirement.marker.evaluate({"extra": ""})
+    }
+    assert not heavy_core & {"torch", "lightning", "torchmetrics", "textual", "textual-plot"}
     assert Work.__module__ == "lambdaforge.work.Work"
     assert "mcp" not in sys.modules
     from lambdaforge.agents import AgentServices, IntegrationService
@@ -161,8 +165,12 @@ def main() -> None:
         assert resource_report.status == "ok", resource_report.error
         assert resource_report.data["job_count"] == 0
         contract = agent.get_model_contract("MLP")
-        assert contract.status == "ok", contract.error
-        assert contract.data["backend_imported"] is False
+        if find_spec("lambdamodels") is None:
+            assert contract.status == "error" and contract.error is not None
+            assert "LambdaModels is not installed" in contract.error.message
+        else:
+            assert contract.status == "ok", contract.error
+            assert contract.data["backend_imported"] is False
         assert agent.get_recipe("work.yaml").status == "ok"
         contract = agent.capability_describe("framework.version").data
         assert (
@@ -219,7 +227,6 @@ def main() -> None:
     from lambdaforge.controlplane.OperationalIncidents import OperationalIncidents
     from lambdaforge.controlplane.RecoveryAudit import recovery_history
     from lambdaforge.controlplane.RecoveryObservation import RecoveryObservation
-    from lambdaforge.tui.screens.RecoveryWorkspace import RecoveryWorkspace
     from lambdaforge.work.checkpoint_policy import CheckpointPolicy
     from lambdaforge.work.checkpoints import CheckpointCollection
 
@@ -232,7 +239,6 @@ def main() -> None:
     assert callable(recovery_history)
     assert callable(JobService.inspect_recovery)
     assert callable(JobService.recovery_history)
-    assert callable(RecoveryWorkspace.compose)
     assert not RecoveryObservation.eligible("unknown", {})
     parser = build_parser()
     assert parser.parse_args(["health", "--json"]).command == "health"
@@ -241,6 +247,10 @@ def main() -> None:
     assert (
         str(parser.parse_args(["retry", "study", "--config", "moved.yaml"]).config) == "moved.yaml"
     )
+    from lambdaforge.api import LambdaForgeAPI
+
+    assert callable(LambdaForgeAPI.plan_transfer)
+    assert callable(LambdaForgeAPI.execute_transfer)
     smoke_inventory()
     print(lambdaforge.__version__)
 

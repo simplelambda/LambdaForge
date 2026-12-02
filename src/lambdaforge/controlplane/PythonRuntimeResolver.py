@@ -15,6 +15,7 @@ from packaging.version import Version
 from lambdaforge.controlplane.CacheBuildLease import CacheBuildLease
 from lambdaforge.controlplane.MicromambaArtifactStore import MicromambaArtifactStore
 from lambdaforge.controlplane.python_runtime import (
+    MARKER_ENVIRONMENT_EXPRESSION,
     NoCompatiblePythonRuntimeError,
     PythonRuntime,
     PythonRuntimePolicy,
@@ -403,7 +404,8 @@ class PythonRuntimeResolver:
                         checked = self._probe(profile, transport, existing.executable, trust=trust)
                         if checked is None or existing.runtime_id != actual_id:
                             raise RuntimeError(
-                                f"Immutable managed runtime failed verification; preserved {destination}."
+                                "Immutable managed runtime failed verification; "
+                                f"preserved {destination}."
                             )
                         runtime = self._with_action(checked, existing, "reuse", trust=trust)
                     else:
@@ -421,13 +423,14 @@ class PythonRuntimeResolver:
                             build = item.get("build_string", item.get("build"))
                             if not item.get("name") or not item.get("version") or not build:
                                 raise RuntimeError(
-                                    "Managed runtime package inventory lacks an exact name/version/build."
+                                    "Managed runtime package inventory lacks a name/version/build."
                                 )
                             exact.append(f"{item['name']}={item['version']}={build}")
                         installed = transport.run((*final_prefix, *exact))
                         if installed.returncode:
                             raise RuntimeError(
-                                f"Could not install managed Python at its permanent prefix; preserved {destination}: {installed.stderr.strip()}"
+                                "Could not install managed Python at its permanent prefix; "
+                                f"preserved {destination}: {installed.stderr.strip()}"
                             )
                         checked = self._probe(profile, transport, runtime.executable, trust=trust)
                         inventory = transport.run(
@@ -447,7 +450,8 @@ class PythonRuntimeResolver:
                             or inventory.returncode
                         ):
                             raise RuntimeError(
-                                f"Managed Python verification failed at its permanent prefix; preserved {destination}."
+                                "Managed Python verification failed at its permanent prefix; "
+                                f"preserved {destination}."
                             )
                         actual_packages = json.loads(inventory.stdout)
                         actual_packages.sort(
@@ -463,8 +467,10 @@ class PythonRuntimeResolver:
                             != normalized_inventory
                         ):
                             raise RuntimeError(
-                                f"Managed runtime package resolution changed before publication; preserved {destination}."
+                                "Managed runtime package resolution changed before publication; "
+                                f"preserved {destination}."
                             )
+                        runtime = self._with_action(checked, runtime, "install", trust=trust)
                         self._write_json(
                             transport,
                             runtime.executable,
@@ -536,13 +542,14 @@ class PythonRuntimeResolver:
         trust: TlsTrust | None = None,
     ) -> PythonRuntime | None:
         code = (
-            "import importlib.util,json,platform,ssl,sys;"
+            "import importlib.util,json,os,platform,ssl,sys;"
             "print(json.dumps({'version':platform.python_version(),"
             "'implementation':platform.python_implementation(),'system':platform.system(),"
             "'architecture':platform.machine(),'executable':sys.executable,"
             "'pip':importlib.util.find_spec('pip') is not None,"
             "'venv':importlib.util.find_spec('venv') is not None,"
-            "'tls_ca_count':len(ssl.create_default_context().get_ca_certs())}))"
+            "'tls_ca_count':len(ssl.create_default_context().get_ca_certs()),"
+            f"'marker_environment':{MARKER_ENVIRONMENT_EXPRESSION}}}))"
         )
         result = transport.run(
             (
@@ -587,6 +594,7 @@ class PythonRuntimeResolver:
             True,
             "reuse",
             tls_trust=trust,
+            marker_environment=value.get("marker_environment"),
         )
 
     @staticmethod
@@ -777,6 +785,7 @@ class PythonRuntimeResolver:
             action,
             source.package_fingerprint,
             trust if trust is not None else source.tls_trust,
+            probed.marker_environment,
         )
 
     @staticmethod

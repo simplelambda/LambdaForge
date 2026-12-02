@@ -1,15 +1,21 @@
-"""LambdaForge public researcher API."""
+"""LambdaForge — General-purpose computational research framework."""
 
 from typing import TYPE_CHECKING
 
-from lambdaforge import clustering
 from lambdaforge.LambdaForgeVersion import LambdaForgeVersion
 from lambdaforge.LazyExports import LazyExports
 
 if TYPE_CHECKING:
+    from lambdaforge.api.client import LambdaForgeAPI
     from lambdaforge.work.Work import Work
 
-LazyExports.install(__name__, {"Work": ("lambdaforge.work.Work", "Work")})
+LazyExports.install(
+    __name__,
+    {
+        "Work": ("lambdaforge.work.Work", "Work"),
+        "LambdaForgeAPI": ("lambdaforge.api.client", "LambdaForgeAPI"),
+    },
+)
 
 __version__ = LambdaForgeVersion.CURRENT
-__all__ = ["Work", "__version__", "clustering"]
+__all__ = ["LambdaForgeAPI", "Work", "__version__"]

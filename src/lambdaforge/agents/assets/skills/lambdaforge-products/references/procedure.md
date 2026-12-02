@@ -11,6 +11,11 @@ Inspect installed help first. These commands are metadata/planning; parsing them
 
 Inspect the product publication/consumption in packaged work.py; compare native contract and provenance metadata before requesting artifact transfer.
 
+For a general artifact, use `LambdaForgeAPI.plan_transfer` and review the verified direction,
+source, destination and checksum. Configured SSH profiles probe site push and destination pull.
+Approve controller relay explicitly when it is acceptable. Use Dataset replication commands
+for managed Dataset records and placement metadata.
+
 ## Decision cases
 
 | Situation | Native interpretation / next step |

@@ -23,7 +23,7 @@ decision about compatible code changes. Names are labels, not identities.
    require valid controller state; missing state must not become a fresh experiment.
 4. Check scientific identity: parameters, seeds, typed inputs, datasets, objective, design and
    original owned Execution. Code acknowledgement does not waive those checks.
-5. Hand the exact plan to the researcher for native CLI/Console apply. Agents currently prepare
+5. Hand the exact plan to the researcher for native CLI apply. Agents currently prepare
    recovery only; approved notes or cancellation requests cannot launch recovery.
 
 Read [recovery cases and commands](references/procedure.md). Checkpoint presence is not proof

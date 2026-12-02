@@ -6,8 +6,6 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
 
-import torch
-
 from lambdaforge.observability.ProfilerAdapter import ProfilerAdapter
 
 
@@ -32,6 +30,8 @@ class TorchProfilerAdapter(ProfilerAdapter):
 
     def profile(self, output_dir: str | Path) -> AbstractContextManager[Any]:
         """Create a finite CPU/CUDA profiler context."""
+        import torch
+
         activities = [torch.profiler.ProfilerActivity.CPU]
         if torch.cuda.is_available():
             activities.append(torch.profiler.ProfilerActivity.CUDA)

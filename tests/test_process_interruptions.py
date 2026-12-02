@@ -14,7 +14,7 @@ from typing import Any
 import psutil
 import pytest
 
-from lambdaforge.training.orchestration.ProcessGuard import ProcessGuard
+from lambdaforge.runtime.ProcessGuard import ProcessGuard
 
 
 @pytest.mark.process_integration
@@ -203,7 +203,7 @@ class TestProcessInterruptions:
             process = psutil.Process(int(identity["pid"]))
             if abs(process.create_time() - float(identity["create_time"])) > 0.02:
                 return False
-            return process.is_running()
+            return process.is_running() and process.status() != psutil.STATUS_ZOMBIE
         except psutil.Error:
             return False
 

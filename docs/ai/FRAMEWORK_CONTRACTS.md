@@ -31,8 +31,8 @@ compatibility path unless the project explicitly reverses this architectural dec
 | Execute | `lf run CONFIG [--on CLUSTER]` |
 | Limited fresh adaptive/fixed Fleet Study | `lf run CONFIG --on-fleet FLEET`; see control-plane limits below |
 | Deliberate new execution | `lf run CONFIG --rerun` |
-| Interactive operation | bare `lf` (TTY Research Console) |
-| Monitor semantic work | Research Console; `lf overview --json` |
+| CLI discovery | bare `lf` or `lf --help` |
+| Monitor semantic work | `lf overview --json` |
 | Work operations | `lf show/logs/cancel/retry/delete SELECTOR`; study Run: `show/logs WORK --run KEY` |
 | Low-level jobs | `lf jobs list/show/logs/cancel/retry/delete`; `lf jobs clear [--apply]` |
 | Datasets | `lf datasets list/show/verify/stats/members/diff/materialize/replicate/delete` |
@@ -42,7 +42,7 @@ compatibility path unless the project explicitly reverses this architectural dec
 | Results | `lf results list/show/compare/analyze/report/replay`; portable Study: `lf export SELECTOR --output DIR` |
 | Import portable evidence, never execute | `lf import PACKAGE [--apply]`; `docs/MANUAL.md#guide-products` |
 | Runtime diagnosis | `lf doctor --on CLUSTER`; `lf resources --on CLUSTER` |
-| Cluster profiles | Research Console; `lf clusters add/set/unset/...` for automation |
+| Cluster profiles | `lf clusters add/set/unset/...` |
 | Inspect/reconcile storage | `lf storage status/reconcile [--on CLUSTER]`; reconcile `--apply` updates only the ledger |
 | Preview safe storage cleanup | `lf clean [--on CLUSTER]`; add `--apply` after review |
 | Scaffold | `lf init DIRECTORY` |
@@ -56,7 +56,7 @@ tracebacks. Local and remote run both return after durable asynchronous preparat
 Freeze CV plans by dataset member ID and explicit exclusion groups. Fit preprocessing,
 threshold selection and JTT using only outer training members and inner validation; mark
 partial OOF scores and undefined labels honestly. CV uses ordinary Work callbacks, not a
-second lifecycle. See the [CV and label contracts](../MANUAL.md#guide-cross-validation).
+second lifecycle. Define the split policy and its evidence in the consumer project.
 
 Ordinary Work evidence uses ResultStore.view/work_report and the same portable import/export, not a
 fake Study. ResultInput is exact read-only Execution evidence; ProductInput is independently sealed
@@ -90,7 +90,7 @@ and full Fleet lifecycle are not implemented merely because they appear in the p
 `lf import PACKAGE [--apply]` verifies/registers native single-host exports and sealed products.
 Original records remain in `portable/`, placement in `import.json`; imported evidence is read-only,
 not executable recovery. Provider export never samples product bytes. See `docs/MANUAL.md#guide-products`.
-Console Studies/Overview include imported read-only snapshots through local compact indexes;
+The native results catalog include imported read-only snapshots through local compact indexes;
 Studies → Import Study uses the same preview/apply service as CLI. Never create fake Jobs or contact
 the original host to read an import. Selected Trial/Run views relocate only owned evidence paths.
 Verified aggregate result size is not limited by the individual metadata-document safety bound.
@@ -102,12 +102,11 @@ publication requests preserve exact source inventories before copy; `datasets pu
 can retry that declaration without executing Work code. Older retained indexes require an explicit
 original declaration via `DatasetPublisher.prepare_publication`, never guessed NPZ metadata.
 
-Study recovery (adaptive, repeated seeds or fixed sweep) is `lf retry STUDY` or **Resume Study…**
-in its console workspace. `--dry-run --json` exposes reuse/retry/pending evidence without launching.
+Study recovery (adaptive, repeated seeds or fixed sweep) uses `lf retry STUDY`. `--dry-run --json` exposes reuse/retry/pending evidence without launching.
 Fixed designs restore owned execution/design/Attempt records, never require or fabricate adaptive
 `hpo-control/state.json`; adaptive recovery still requires that state. It
 restores the original seed namespace before re-planning a newly staged Job, never substitutes
-persisted seeds for changed authored values or mutates origin records. Console telemetry may use
+persisted seeds for changed authored values or mutates origin records. The read models may use
 an older referenced Job, but lifecycle/logs/retry use the newest owned recovery Job. It
 reconnects a freshly prepared Job to the exact original owned Execution on the same cluster;
 valid completed/pruned evidence, HPO decisions, seeds and spent budgets remain intact. Failed and
@@ -129,7 +128,7 @@ checkpoints remain with their original Execution/Run; preserve producer results 
 completeness. Metadata preview is independent of native environment preparation and does not
 verify payload hashes. Single-Work recovery may review CPU/RAM/wall-time changes, not silently
 reuse old requests or relax physical parameters/input identity. Normalize historical staging
-display-name drift only; code changes require explicit acknowledgement. CLI and Work Console
+display-name drift only; code changes require explicit acknowledgement. The CLI
 share native inspection/apply, hash pins, controller/recovery locks and GC dependencies.
 Single Works may explicitly declare `Work.recovery_allocation_guards` using the public
 `RecoveryAllocationGuard`: positive int allocation ceilings, increase-only, not scientific
@@ -297,30 +296,15 @@ and inventory in the stable prefix before sealing or reusing it. No Python entry
 is required. Use `runtime(NAME).resource(relative)` for installed read-only paths contained in
 the prefix. Preserve GPU visibility, process-local PATH/loader and existing execution safeguards.
 
-## Clustering contract
+## Scientific package boundaries
 
-Use `lambdaforge.clustering` for non-neural clustering. `KMeans`, `MiniBatchKMeans`, `DBSCAN`,
-`HDBSCAN` and `Agglomerative` share `Clusterer.cluster(X) -> ClusteringResult`; sklearn is lazy and
-optional through `lambdaforge[clustering]`. Do not add a factory/registry, expose backend estimators,
-or create clustering-specific distance types. Reuse `lambdaforge.nn.distances.Distance`, enforce
-the algorithm capability table and guard custom precomputed matrices before O(N²) allocation.
-KMeans and Ward are Euclidean; reject invalid combinations with the scientific reason. Do not hide
-scaling, imputation, PCA, thresholds or stability policy in clusterer defaults.
-
-Whole-object transport is separate: `lambdaforge.distances.StructuredMeasure` and
-`FusedGromovWassersteinDistance` compare attributed weighted objects via optional
-`lambdaforge[optimal-transport]` (POT). This is balanced q=2 FGW with explicit geometry,
-feature units and normalized probability weights, not a Clusterer or the neural pointwise
-Distance interface. Keep coupling/marginal/convergence evidence honest: local convergence
-does not certify a global optimum. Do not introduce domain-specific feature parsing.
-See the [FGW manual chapter](../MANUAL.md#20-fused-gromovwasserstein-distance-fgw).
+Consumer code or explicit LambdaModels/LambdaTrain dependencies own clustering, distances, training, evaluation and diagnostics. LambdaForge preserves managed data, resource grants, telemetry, checkpoint references and output provenance.
 
 `print()` and standard Python logging are captured by Job logs. Use `self.log()` for timestamped,
 immediately flushed human narration, `self.progress.update()` for completion and `metrics.log()` for
-scientific numeric evidence. The Research Console presents bounded Work/study/result read models;
-do not put result files, provider calls or scientific logic inside widgets. Automation uses
+scientific numeric evidence. Use the bounded Work/study/result read models through the API or machine CLI. Automation uses
 `lf overview --json` (`work.items[].attempt_history` retains Job IDs), ordinary `lf logs` and
-preview-first `lf jobs clear [--apply]` instead of parsing the TUI. Local provider paths belong to
+preview-first `lf jobs clear [--apply]`. Local provider paths belong to
 the durable Job and must never be recomputed from the observer's current directory.
 Failed Work logs append persisted exception
 type/message/phase/result path after any requested tail; request `--verbose` or `--debug` for the
@@ -329,33 +313,7 @@ runtime/result models crossing a spawned process boundary must remain pickle-saf
 raw `mappingproxy` through that boundary. Cache fetch retries incomplete HTTP/
 chunked/gzip transfers and transient statuses from clean unpublished temporaries; never add a
 consumer-side retry workaround. Human bootstrap progress is stderr-only and machine JSON is clean.
-The Research Console calls the same domain services in workers, shares one provider factory,
-serializes cluster operations and pauses resource probes during bootstrap. Its activity panel
-streams phases/elapsed liveness and is preset/drag resizable; the upper viewport stays scrollable
-with a protected minimum height. Mutation confirmations and modal plans render bounded semantic
-sections, never raw JSON. Hidden root screens must not load.
-Root loading indicators are first-snapshot-only. Later probes retain the last good read model,
-display its age and mark it stale on failure; Work rows and bounded Work logs refresh live with at
-most one request in flight per view. Overview must use one inventory pass per direct provider (or
-active-job status only for schedulers without inventory), local Dataset registry counts and compact
-Job/Study projections. Work/Studies root screens must not trigger
-resource or Dataset probes. An unverifiable UNKNOWN Work may be forgotten only through
-preview/apply local-history deletion; never delete its unverified remote workspace/process or call
-it terminal.
-Run Work's picker filters to YAML; recents merge existing local Job history with a bounded MRU that
-persists only local path/name/time metadata.
-Browse/recent selection only populates one selector. The single Submit action must revalidate,
-explain and only then asynchronously submit to the captured visible cluster; disable repeated
-activation and expose every phase. Preview rendering is diagnostic only and must never block an
-already validated submission. Never treat MRU presence as validation or copy authored
-configuration into console state. Work display names are not keys: use exact `work_id` identities
-for rows and mutation selectors so simultaneous same-name executions remain independent.
-Keep YAML syntax failures source-aware and bounded: path, line/column, excerpt, caret and hint once.
-Dataset Summary may read the logical index but must not walk assets; Stats/Integrity remain explicit.
-Whole-version deletion previews every placement, confirms once and treats
-`registered_but_missing` as safe stale-index convergence before forgetting empty records. Its
-control remains visible and must immediately expose pending/success/failure state while preventing
-duplicate activation.
+Keep metadata inventory bounded. `lf overview --json` uses compact Job/Study projections and isolates corrupt Job records. Preserve age and uncertainty of the last good observation. Use exact `work_id` selectors for mutations. Unknown remote ownership permits only an explicit preview/apply local-history forget operation. Dataset listing reads metadata, with explicit operations for statistics and integrity checks.
 Parameter studies are ordinary Works declaring `search` or multiple `seeds`, not a
 training-specific kind. `work.items[].study_expected` is available before execution telemetry;
 `study` becomes non-null
@@ -588,11 +546,7 @@ until `counterfactual_divergence` and labels the remainder trace-conditioned sim
 policies exist only as replay approximations, never production schedulers. Missing old trace data
 must fail explicitly rather than parse human logs or fabricate metrics.
 
-The scientific runtime never depends on rendering; the Research Console's base `textual-plot`
-widget only visualizes bounded telemetry. Lightning study views label the objective,
-proposed/planned candidates, GPU and latest/best epoch. Lightning
-projects choose displayed curves with `LightningTrainConfig(epoch_chart_include=[...],
-epoch_chart_exclude=[...])`; collection remains complete. `gpu_mem_mb` is peak live allocation,
+The scientific runtime is independent of rendering. `gpu_mem_mb` is peak live allocation,
 whereas `gpu_reserved_mb`/`gpu_peak_reserved_mb` are allocator-cache diagnostics. Never use reserved
 telemetry as a scheduler request: packing uses explicit `resources.gpu_memory` plus driver free
 memory for per-Run dynamic admission, and completed packed Runs empty unused CUDA cache before slot
@@ -602,7 +556,7 @@ Do not confuse `self.map` concurrency inside one Work with a YAML parallel group
 uses isolated spawned Work processes inside the enclosing Job's aggregate fixed allocation.
 Exhaustive seed/search is serial; adaptive search owns its allocation and schedules child Runs.
 
-## Study Analysis and console
+## Study Analysis
 
 Project HTML tabs use `outputs.html_section(name, title=..., section=...)`, an ordinary managed
 file, not a plugin/second runner. Explicit report generation alone collects finalized owned HTML
@@ -676,8 +630,7 @@ interaction debt plus confirmation continue until exhausted or hard-budgeted. Co
 `scientific_status` from parameters and material interactions. Scalar-objective
 `diagnostic_metrics` are terminal display evidence only and never affect HPO or selection.
 
-`lf export SELECTOR --output PARENT` and the Research Console **Export Study…** action use one
-domain service to export the newest Attempt in its current state. A succeeded finalized Execution
+`lf export SELECTOR --output PARENT` exports the newest Attempt in its current state. A succeeded finalized Execution
 uses an atomic, non-overwriting `NAME--EXECUTION_ID` folder; every other state uses a timestamped
 snapshot folder and records `status`, `export_kind` and `finalized` in its SHA-256 manifest. Include
 only evidence persisted at capture time: exact Execution/Run evidence when available, persisted
@@ -692,8 +645,7 @@ summarized high-frequency resource streams; `--profile full` keeps raw streams. 
 or omitted source is listed with reason, byte size and SHA-256. Provider transfer uses a compressed
 ZIP64 archive. Put controller transfer/extraction temporaries beside the selected output
 parent rather than in system `/tmp`, reuse bytes only from owned extracted evidence, and publish
-factual export phases through the optional progress callback. The Research Console keeps exports in
-the background and exposes their state outside the initiating workspace without notification spam.
+factual export phases through the optional progress callback.
 
 Omitted `seeds` uses the project's versioned collision-free 32-bit `replicate` stream; candidates
 share ordinals and minimum replication defaults to one. Explicit `seeds` is authoritative and
@@ -731,33 +683,7 @@ must derive from the same `ExactScientificConclusion`, while point-estimate lead
 Without `objective.practical_margin`, unstable winners are `NO_CLEAR_PREFERENCE`/`UNRESOLVED`, not
 practical equivalence.
 
-Bare `lf` opens the Textual Research Console only on a TTY; non-TTY or no-command `--json` prints
-help. Overview has separate Cluster, ordinary Work and Study panels, bounded resource history and
-no raw JSON preview. Resource and learning-curve plots use the declared native `textual-plot`
-widget; do not add a second chart renderer or persist the TUI's bounded samples. Resource history
-uses a fixed five-minute window and an external colour key. Refresh must preserve focused panel and
-stable entity key. Cluster and Dataset views use semantic cards/bounded sections, not provider JSON.
-Root loading indicators are first-snapshot-only; subsequent refreshes retain and age the last good
-snapshot. Work rows and bounded Work logs poll live with one request in flight per view.
-A terminal `study_expected` Work remains in Studies and uses `study_job_id` to
-read the latest telemetry-bearing Attempt. The six primary screens are Overview, Work, Studies,
-Clusters, Datasets and Results. Real
-navigation is `Study -> Trial -> Seed -> Epoch`; Enter/right pushes, while Esc/left or the Back
-button pops one level; ancestor breadcrumbs pop the same real stack. Remote Study/Seed reads must
-show loading/error states rather than empty evidence. Seed views preserve
-current/best/final/selection semantics, censored prunes,
-four-chart pages selectable by mouse or `n`/`p`, a horizontally scrollable all-scalar epoch table,
-GPU/resources and isolated logs. Analysis views consume the persisted JSON.
-The HPO tab consumes that same analysis: authored/observed/promising parameter domains, reliability,
-response uncertainty/support, empirical dispersion, pair interactions and the complete persisted
-Action/Trial/Reason controller history. It must not fit another model or imply causality.
-Before an Execution result exists, use the bounded live `study.hpo_analysis` through the shared
-analysis service; never hide live parameter evidence merely because final Results are unavailable.
-Metric page changes reset reused plots to automatic limits; user pan/zoom applies only to the
-currently displayed page. Plot categories with their real labels and expose exact point/bar values
-on click. Keep terminal uncertainty numeric rather than drawing misleading pseudo-bands; explicit
-optional Plotly exports may show genuine shaded intervals, hover, pairwise heatmaps and numeric 3D
-surfaces. Seed metric exports are one offline dashboard with a searchable/grouped selector, at most
+Use `lf overview --json` for compact records and `lf show WORK --run KEY --json` for bounded Run telemetry. Retain the last valid snapshot's age and treat `study: null` as unavailable telemetry. HPO analysis uses persisted controller evidence. Seed metric exports are one offline dashboard with a searchable/grouped selector, at most
 four objective/validation defaults, raw and per-metric normalized curves, latest/delta bars,
 same-step correlations, shared-step X/Y relationships and exact descriptive statistics; categories
 collapse and selecting every metric is opt-in. Study HTML navigates persisted candidate comparison,
@@ -789,36 +715,7 @@ adaptive-sampling inference or scientific confidence. Show constants/missing met
 preserve family coordinates/lineage, and separate unknown/different-unit Y axes unless the user
 opts into visual normalization. Research inbox/search/metric browser/validated saved views use
 persisted domain data. Routes and limits: `docs/MANUAL.md#guide-research-analysis` (Spanish sibling).
-Coverage uses bounded cards/charts/tables, not raw JSON, and contextual help explains
-statistical terms. Decisions append to `study/controller-history.jsonl`; keep
-`controller.json.recent` bounded, load the full
-history only on explicit drill-down and retain the available tail for legacy Studies without that
-file. Internal
-metric keys remain stable; human labels may be supplied by
-`LightningTrainConfig.epoch_metric_display_names`, and automatic labels must never expose
-`__lambdaforge_utility__` instead of “Composite selection score”. Keep trial markers in a separate
-column from identifiers.
-`Ctrl+P` may list only operations with functioning handlers; inventory names are not parity.
-Widgets call Python domain services directly, and slow providers run outside the event loop.
-Preserve selection/epoch/log scroll across refresh and last good data as visibly stale after a
-transient failure. Destructive actions retain exact-target confirmation and preview/apply safety.
-Treat `study: null` as unavailable evidence: open the Study/log workspace and attempt a bounded
-service reload instead of converting it blindly or demoting it to ordinary Work.
-Study cancellation is a semantic Work operation and must remain available before telemetry exists.
-Study deletion is the same preview-first exact semantic Work deletion exposed with visible
-progress; active Studies are refused until cancelled and display names never select the target.
-Recurring refresh/provider failures render inline stale/error state; they must not emit a toast on
-every polling interval.
-`lf top`, `lf clusters setup` and `lf clusters modify` are retired public routes; do not restore a
-second interactive implementation.
-
-## Neural component route
-
-Before adding a model, inspect `lambdaforge.nn.models` and manual section 14. Existing families
-include MLP/CNN, extensive graph and equivariant models, sequence/Transformer/Conformer, sets,
-tabular, vision, composition, generative, scientific/implicit and differentiable-tree models.
-Do not add a generic `GNN`, redundant alias/factory or domain policy; add only a reusable primitive
-with a precise tensor contract and focused conformance tests.
+Controller decisions append to `study/controller-history.jsonl`. Keep the recent index bounded and load full history on demand. Study cancellation remains available before telemetry exists. Deletion retains exact selectors, preview/apply, and the active Job ownership guard.
 
 ## Identity, attempts and ownership
 
@@ -916,7 +813,7 @@ before trusted project verification with variable-specific policy; identifiers/t
 source contracts stay exact. Equivalence keeps both content IDs, never replaces a version.
 Publication failures protect artifacts/checkpoints and sealed candidates; `datasets publish-candidate`
 previews/applies bytes-only recovery without rerunning science or changing failed history. Inventory
-is read-only, merges (name, version, content ID), discovers all configured Console locations and
+is read-only, merges (name, version, content ID), discovers all configured locations and
 shows conflicts without ambiguous mutations. See `docs/MANUAL.md#guide-dataset-reconstruction` (Spanish sibling).
 Direct Work submission resolves exact dataset IDs against the selected cluster's authoritative
 registry and matching manifest, even when the controller has no local entry. Pin these IDs across
@@ -932,20 +829,19 @@ under CAS/lock and drop empty entries. Remove is index-only; delete still requir
 paths/exact manifests. Never relabel bytes, rewrite old Runs or treat adoption as equivalence.
 
 Dataset replication is explicit preview/apply: `lf datasets replicate NAME@VERSION --source SOURCE
---destination TARGET [--route auto|direct|relay] [--apply]`; Console Dataset → Replicate uses the same
-service. Probe bounded effective site SSH push then destination-initiated pull, preserving classified
+--destination TARGET [--route auto|direct|relay] [--apply]`. Probe bounded effective site SSH push then destination-initiated pull, preserving classified
 diagnostics and host-key checks without automatic credential/agent forwarding. Direct forbids controller relay;
-auto fallback only proposes relay, requiring explicit CLI/Console consent (--route relay for automation).
+auto fallback only proposes relay, requiring explicit relay authorization (--route relay for automation).
 Pin the approved direction; do not silently change routes. Relay streams tar/gzip through authenticated
 controller transports without local disk staging. Verify both ends,
 safe archive paths, destination-volume admission and locked immutable publication, then register
-both indexes. Never rebuild/overwrite conflicting identities. CLI/Console apply acknowledges a
+both indexes. Never rebuild/overwrite conflicting identities. Apply acknowledges a
 native `dataset-replication` Job, not completion. Source/destination-host direct Jobs survive controller exit;
 fallback local relay Jobs survive UI exit but require their PC online. Observe native Job state,
 bounded progress/result and logs in Dataset Transfers; do not fabricate a scientific Work/Study.
 Reuse pending exact transfers under a controller lock, retain uncertain ownership, and reconcile
 only verified exact placement metadata on reconnect. No automatic unbounded retry or implicit credential
-forwarding. Explicit `--ask-password` / Console Direct-password approval may deliver a one-use
+forwarding. Explicit `--ask-password` may deliver a one-use
 destination password to the source over encrypted control SSH, only in memory/anonymous native
 Job stdin pipes. Never serialize it into metadata/argv/env/logs or reuse it for reverse auth.
 Source preflight requires current ephemeral-input support and optional Paramiko; no auto-install or
@@ -968,11 +864,10 @@ not a side effect of route probing. Show unverified offered SHA256 fingerprints 
 user trust path; require explicit operator approval/out-of-band verification. Re-scan/pin fingerprints,
 lock/recheck exact effective user trust and atomically append unknown keys only, preserving entries
 and permissions. Reject changed/revoked/certified keys, symlinks, unsafe paths and unsupported custom
-SSH policies. No private credential forwarding or relaxed strict checking. Console confirmation
-updates trust only, repeats native replication preview and still requires separate copy approval.
+SSH policies. No private credential forwarding or relaxed strict checking. Trust changes require separate copy approval.
 
 Public `lf run CONFIG --on-fleet NAME` supports fresh adaptive/fixed/repeated/automatic paired Studies,
-local coordinator and managed member profiles. Run Work exposes the same targets. Checkpoint/fidelity
+local coordinator and managed member profiles. Checkpoint/fidelity
 continuation, co-location, recovery/adoption, live expansion and distributed export remain gated; see
 `docs/MANUAL.md#guide-coordinated-studies`. Never describe independent JobGroups as a coordinated Study or
 instantiate a second optimizer. Dry-run never acquires grants. Do not claim SSH/command/SLURM
@@ -988,8 +883,7 @@ then so GC/history deletion cannot erase the admission proof. Queue errors must 
 already completed scientific outcome. No duplicate provider dispatch, automatic retry, grant
 renewal, broadened GPUs or unsupported SLURM/Fleet fallback. Preparation still requires a live
 controller until provider acknowledgement; after hand-off queued supervisors run independently.
-Recovery never replays an old Job's FIFO ticket. Console uses the same domain services and
-metadata-only queue reads, with bounded feedback rather than recurring notification spam.
+Recovery never replays an old Job's FIFO ticket.
 
 `WorkRunner(dispatcher=...)`, `PreparedShardExecutor` and `CoordinatedDispatcher` retain one native
 planning/execution boundary. Persistent owned member Jobs execute finite concrete waves and reuse
@@ -1048,17 +942,11 @@ optional `visibility_command` reports one CSV grant or explicit CUDA_VISIBLE_DEV
 exact `[gpu, exec]` derives `[gpu, env, --shell]`. Intersect by pinned identities with the original
 grant, stop only verified workers on revoked
 tokens and checkpoint-requeue those logical Runs; keep siblings running and block new admission
-when the ownership probe is unavailable. Never accept a newly reported physical token. The
-Research Console edits the
-same catalog and credential services as native commands and never shells out to `lf`. Direct versus
+when the ownership probe is unavailable. Never accept a newly reported physical token. Direct versus
 SLURM selects process launch; GPU wrappers/claims are the separate `gpu_access` policy, so
 `gpu exec` normally uses Direct. Superseded managed
 environments are pruned only after a verified replacement is active and live-Job references are protected.
-The Add/Edit modal must round-trip the complete durable `ClusterProfile`: guided common identity,
-runtime, storage, SSH and GPU policies plus validated Advanced YAML for uncommon OpenSSH/SLURM
-mappings. Revalidate with `ClusterProfile.from_mapping` before atomic persistence. Never put a
-password value in editor/profile state; edit only its safe reference and leave secret mutation to
-the credential service.
+Revalidate the complete `ClusterProfile` with `ClusterProfile.from_mapping` before persistence. Persist only a safe credential reference. Password mutation belongs to the credential service.
 
 Direct/SLURM jobs retain durable state, heartbeat, logs, usage, cancellation and identity checks.
 Provider outage is unknown state, not scientific failure. Do not contact a real cluster or run a
@@ -1076,12 +964,12 @@ from science. Cache reads/local writes never refresh provider confirmation. Inve
 host-wide for root/transport failures; isolate corrupt individual Job records, never adopt
 their error rows or use them as loss/recovery authority, and keep healthy siblings observable.
 Failed inventory is not an empty healthy host; UNKNOWN never permits duplication unless process loss is positively
-verified and fresh. Monitor and Console share these services; SMTP is opt-in TLS with credential
+verified and fresh. The monitor uses the same services. SMTP is opt-in TLS with credential
 references and bounded durable delivery. Single-host retry accepts `--config` for relocated YAML,
 validates original semantic identity/seed namespace and pins selection across preview/apply.
 Recovery request IDs link native Job events; admission/heartbeat/progress are distinct phases.
-`lf jobs recovery JOB` / Console Recovery history read paged native events offline, never payloads.
-Rejected apply/explicit Console inspections are audited before enqueue; CLI dry-run stays read-only.
+`lf jobs recovery JOB` read paged native events offline, never payloads.
+Rejected apply is audited before enqueue. CLI dry-run stays read-only.
 First loaded reused evidence is a baseline, not recovery progress; only subsequent positive runtime
 advancement may resolve an origin incident. Preserve request/phase/history in persistent errors.
 Concurrent cluster probes retain native clocks, not receipt freshness. Only verified progress

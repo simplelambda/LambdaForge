@@ -25,7 +25,8 @@ from lambdaforge.data.DatasetPublisher import DatasetPublisher
 from lambdaforge.data.DatasetRegistry import DatasetRegistry
 from lambdaforge.data.DatasetService import DatasetService
 from lambdaforge.ProjectContext import ProjectContext
-from lambdaforge.tui.services import ConsoleServices
+from lambdaforge.work.config import WorkConfig
+from lambdaforge.work.runner import WorkRunner
 from lambdaforge.work import WorkConfig, WorkRunner
 from lambdaforge.work.dataset_inputs import SNAPSHOT_VARIABLE
 
@@ -80,11 +81,18 @@ def test_cli_and_console_resolve_a_published_dataset_without_reconcile(published
     assert json.loads(capsys.readouterr().out)["valid"]
     assert CommandLineInterface.main(["validate", str(source), "--on", "producer"]) == 0
     assert CommandLineInterface.main(["explain", str(source), "--on", "producer"]) == 0
-    result = ConsoleServices(catalog).validate_work(source, cluster="producer")
-    assert result["valid"] and result["explanation"]["name"] == "consume"
-    missing = ConsoleServices(catalog).validate_work(source, cluster="other")
-    assert not missing["valid"]
-    assert record.key in missing["errors"][0] and "replicate" in missing["errors"][0]
+    datasets = DatasetService(clusters=catalog)
+    lookup_producer = datasets.work_input_lookup(source, cluster="producer")
+    plan_producer = WorkRunner().plan(
+        WorkConfig.from_yaml(source, dataset_lookup=lookup_producer),
+        dataset_lookup=lookup_producer,
+    )
+    assert plan_producer.name == "consume"
+    with pytest.raises(Exception) as missing_exc:
+        WorkConfig.from_yaml(
+            source, dataset_lookup=datasets.work_input_lookup(source, cluster="other")
+        )
+    assert record.key in str(missing_exc.value) and "replicate" in str(missing_exc.value)
     assert not controller_registry.path.exists()
 
 
