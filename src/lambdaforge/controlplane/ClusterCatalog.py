@@ -12,6 +12,7 @@ from typing import Any
 
 import yaml
 
+from lambdaforge.controlplane.ArchivePolicy import ArchivePolicy
 from lambdaforge.controlplane.ClusterProfile import ClusterProfile
 from lambdaforge.controlplane.ExecutionProfile import ExecutionProfile
 from lambdaforge.controlplane.Fleet import Fleet
@@ -254,6 +255,52 @@ class ClusterCatalog:
                 f"{tuple(profile.name for profile in matches)}."
             )
         raise KeyError(f"No cluster profile owns data environment {environment!r}.")
+
+    def set_archive_policy(
+        self, cluster: str, policy: ArchivePolicy | None, *, path: str | Path | None = None
+    ) -> Path:
+        """Write just the project catalog override after validating named endpoints."""
+        from lambdaforge.runtime.CrossProcessFileLock import CrossProcessFileLock
+
+        profile = self.definition(cluster)
+        assert profile.storage is not None
+        if policy is not None and policy.destination_cluster is not None:
+            self.definition(policy.destination_cluster)
+        root = (self.project or ProjectContext.discover()).root
+        destination = (
+            Path(path).expanduser().absolute() if path else root / "lambdaforge.clusters.yaml"
+        )
+        if destination.resolve() != destination:
+            raise ValueError("Archive policy catalog must have a canonical, non-symbolic path.")
+        with CrossProcessFileLock(
+            destination.with_suffix(".yaml.lock"),
+            shared=False,
+            timeout_seconds=5,
+            poll_interval_seconds=0.05,
+        ):
+            raw = (
+                yaml.safe_load(destination.read_text(encoding="utf-8"))
+                if destination.exists()
+                else {}
+            )
+            if raw is not None and not isinstance(raw, dict):
+                raise TypeError("Cluster catalog must contain a mapping.")
+            value = raw or {}
+            clusters = value.setdefault("clusters", {})
+            if not isinstance(clusters, dict):
+                raise TypeError("Cluster catalog clusters must contain a mapping.")
+            descriptor = clusters.setdefault(cluster, {})
+            if not isinstance(descriptor, dict):
+                raise TypeError("Cluster descriptor must contain a mapping.")
+            storage = descriptor.setdefault("storage", {})
+            if not isinstance(storage, dict):
+                raise TypeError("Cluster storage must contain a mapping.")
+            storage["archive"] = policy.to_dict() if policy else None
+            self._write(destination, value)
+            self._profiles[cluster] = replace(
+                profile, storage=replace(profile.storage, archive=policy)
+            )
+        return destination
 
     @staticmethod
     def add(path: str | Path, profile: ClusterProfile) -> Path:

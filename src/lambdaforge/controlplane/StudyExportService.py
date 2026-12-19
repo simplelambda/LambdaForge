@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
+import re
 import shutil
 import tempfile
 import time
@@ -16,6 +17,7 @@ from uuid import uuid4
 
 from lambdaforge.controlplane.ClusterCatalog import ClusterCatalog
 from lambdaforge.controlplane.ControlPlaneFactory import ControlPlaneFactory
+from lambdaforge.controlplane.JobArchiveService import JobArchiveService
 from lambdaforge.controlplane.jobs import JobRecord
 from lambdaforge.controlplane.JobService import JobService
 from lambdaforge.controlplane.PortableArchive import extract_safe as _extract_safe
@@ -54,6 +56,13 @@ class StudyExportService:
         if profile not in {"default", "full"}:
             raise ValueError("Study export profile must be default or full.")
         started = time.monotonic()
+        if re.fullmatch(r"series-[0-9a-f]{24}", selector):
+            from lambdaforge.controlplane.StudyExtensionService import StudyExtensionService
+
+            _emit_progress(progress, started, "resolving", "Resolving the exact Study series.")
+            return StudyExtensionService(
+                project=self.jobs.store.project, catalog=self.catalog, jobs=self.jobs,
+            ).export(selector, destination)
         _emit_progress(progress, started, "resolving", "Resolving the newest Study Attempt.")
         work = self.works.show(selector)
         records = [self.jobs.get(job_id, refresh=False) for job_id in work.job_ids]
@@ -86,11 +95,17 @@ class StudyExportService:
             recovery_arguments = (recovery, owner_root)
         expected_execution = self._expected_execution(record)
         export_profile = profile
-        cluster_profile = self.catalog.get(record.cluster)
+        archived = JobArchiveService.placement(record)
+        if archived is None:
+            cluster_profile = self.catalog.get(record.cluster)
+            transport = self.factory.transport(cluster_profile)
+            evidence_root = str(PurePosixPath(record.work_dir).parent)
+        else:
+            cluster_profile, transport, evidence_root = self.jobs.archives.evidence(record)
         assert cluster_profile.storage is not None
         product_root = cluster_profile.storage.product_root
         local_result_arguments: tuple[str, ...] = ()
-        if cluster_profile.transport == "local":
+        if cluster_profile.transport == "local" and archived is None:
             from lambdaforge.products.registry import ProductRegistry
             from lambdaforge.work.runner import WorkRunner
 
@@ -104,9 +119,13 @@ class StudyExportService:
                         / ".lambdaforge/runs"
                     ),
                 )
-        transport = self.factory.transport(cluster_profile)
         remote_archive = str(
-            PurePosixPath(record.work_dir).parent / f".lambdaforge-export-{uuid4().hex}.zip"
+            (PurePosixPath("/tmp") if archived else PurePosixPath(evidence_root))
+            / f".lambdaforge-export-{uuid4().hex}.zip"
+        )
+        archive_arguments = (
+            ("--archive-origin", archived.source_path, str(cluster_profile.name == record.cluster))
+            if archived else ()
         )
         local_parent = _safe_destination_parent(destination)
         with tempfile.TemporaryDirectory(
@@ -123,16 +142,23 @@ class StudyExportService:
                 )
                 created = transport.run(
                     (
-                        cluster_profile.python,
+                        *(
+                            ControlPlaneFactory.reader_command(
+                                cluster_profile,
+                                preferred=self.jobs.evidence_python(record, cluster_profile),
+                            )
+                            if archived else (cluster_profile.python,)
+                        ),
                         "-c",
                         _ARCHIVE_SCRIPT,
-                        str(PurePosixPath(record.work_dir).parent),
+                        evidence_root,
                         remote_archive,
                         expected_execution or "-",
                         record.job_id,
                         export_profile,
                         *recovery_arguments,
                         *local_result_arguments,
+                        *archive_arguments,
                         "--product-root",
                         product_root,
                     ),
@@ -513,6 +539,13 @@ if "--product-root" in sys.argv:
  index=sys.argv.index("--product-root")
  if index+2!=len(sys.argv): raise SystemExit("invalid product-root export arguments")
  product_root=Path(sys.argv[index+1]); del sys.argv[index:]
+archive_origin=None
+same_host=True
+if "--archive-origin" in sys.argv:
+ index=sys.argv.index("--archive-origin")
+ if index+3!=len(sys.argv): raise SystemExit("invalid archive-origin export arguments")
+ archive_origin=Path(sys.argv[index+1]); same_host=sys.argv[index+2]=="True"
+ del sys.argv[index:]
 if "--local-result-root" in sys.argv:
  index=sys.argv.index("--local-result-root")
  if index+2!=len(sys.argv): raise SystemExit("invalid local-result-root export arguments")
@@ -618,7 +651,7 @@ if execution is not None and (execution/"products.json").exists():
   raise SystemExit("invalid product publication record")
  published=[item for item in publication.get("items",[]) if item.get("status")=="published"]
  request=job/"request.json"
- if request.is_file():
+ if same_host and request.is_file():
   check(request)
   request_value=json.loads(request.read_text())
   if request_value.get("product_root"): product_root=Path(request_value["product_root"])
@@ -665,6 +698,11 @@ for run_index,run in enumerate(payloads):
    raw=artifact.get("published_path") or metadata.get("published_to")
    if not isinstance(raw,str) or not raw: continue
    path=Path(raw)
+   if archive_origin is not None:
+    if path.is_relative_to(archive_origin) and ".." not in path.parts:
+     path=job/path.relative_to(archive_origin)
+    elif not same_host:
+     continue
    if not path.is_absolute() or not path.exists() or path in seen: continue
    try: path.resolve().relative_to(job)
    except ValueError: pass
@@ -751,8 +789,9 @@ def add(archive,source,name):
     archive.writestr(arcname,sampled)
   else: archive.write(child,arcname=arcname)
 
+os.umask(0o077)
 with zipfile.ZipFile(
- output,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=3,allowZip64=True
+ output,"x",compression=zipfile.ZIP_DEFLATED,compresslevel=3,allowZip64=True
 ) as archive:
  for source,name in entries: add(archive,source,name)
  archive.writestr("export-profile.json",json.dumps({

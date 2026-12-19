@@ -5,10 +5,11 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import sys
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from lambdaforge.api.errors import (
     AuthorizationError,
@@ -17,12 +18,21 @@ from lambdaforge.api.errors import (
     UnsupportedOperationError,
     ValidationError,
 )
-from lambdaforge.api.models import OperationStatus, PageResponse, StudyQuery, compute_fingerprint
+from lambdaforge.api.models import (
+    OperationStatus,
+    PageResponse,
+    StudyExtensionPlan,
+    StudyExtensionReceipt,
+    StudyQuery,
+    compute_fingerprint,
+)
 from lambdaforge.artifacts.models import ArtifactKind, RetentionPolicy
 from lambdaforge.artifacts.service import ArtifactIntegrityError, ArtifactService
 from lambdaforge.artifacts.transfers import TransferService
+from lambdaforge.controlplane.ArchivePolicy import ArchivePolicy
 from lambdaforge.controlplane.ClusterCatalog import ClusterCatalog
 from lambdaforge.controlplane.ControlPlaneFactory import ControlPlaneFactory
+from lambdaforge.controlplane.JobArchiveService import ArchivePlan, ArchiveStatus
 from lambdaforge.controlplane.JobService import JobService
 from lambdaforge.controlplane.JobStore import JobStore
 from lambdaforge.controlplane.MonitorService import MonitorService
@@ -127,12 +137,16 @@ class LambdaForgeAPI:
                 "projects": True,
                 "works": True,
                 "studies": True,
+                "study_extensions": True,
+                "lineage_retirement": True,
+                "agent_memory": True,
                 "clusters": True,
                 "datasets": True,
                 "artifacts": True,
                 "transfers": True,
                 "results_query": True,
                 "durable_operations": True,
+                "job_archive_python": True,
                 "http_api": True,
                 "http_auth": True,
                 "tui": False,
@@ -542,7 +556,7 @@ class LambdaForgeAPI:
     def get_operation(self, operation_id: str) -> OperationStatus:
         """Read authoritative persistent status of a submitted Job via ``JobService``."""
         try:
-            record = self.jobs.get(operation_id, refresh=True)
+            record = self.jobs.get(operation_id, refresh=True, archive_on_success=False)
         except (KeyError, FileNotFoundError) as error:
             raise NotFoundError(f"Unknown operation/job: {operation_id!r}") from error
         return self._job_record_to_operation(record)
@@ -648,6 +662,94 @@ class LambdaForgeAPI:
     # ------------------------------------------------------------------
     # Scalable Result & Study Queries
     # ------------------------------------------------------------------
+    def extend_study(
+        self,
+        study: str,
+        config_path: str | Path,
+        *,
+        dry_run: bool = True,
+        plan_hash: str | None = None,
+        target: str | None = None,
+        code_policy: str = "revisioned",
+        accept_code_change: bool = False,
+        accept_operational_changes: bool = False,
+    ) -> StudyExtensionPlan | StudyExtensionReceipt:
+        """Preview an incremental Study delta, or apply an explicitly reviewed plan."""
+        from lambdaforge.controlplane.StudyExtensionService import StudyExtensionService
+        from lambdaforge.work.extension_design import StudyExtensionConflict
+
+        if not isinstance(study, str) or not study or "/" in study or "\\" in study:
+            raise ValidationError("Study extension requires a native ID or unambiguous name.")
+        if any(type(flag) is not bool for flag in (
+            dry_run, accept_code_change, accept_operational_changes
+        )):
+            raise ValidationError("Study extension requires explicit boolean flags.")
+        if not dry_run and not plan_hash:
+            raise ValidationError("Apply requires the plan_hash from an extension preview.")
+        path = self._require_project_path(config_path, label="config_path")
+        requested = Path(config_path).expanduser()
+        if not requested.is_absolute():
+            requested = self.project_root / requested
+        if requested != path:
+            raise ValidationError("Study extension configuration cannot traverse symlinks.")
+        service = StudyExtensionService(
+            project=self._project, results=self.results, catalog=self.catalog, jobs=self.jobs,
+        )
+        try:
+            if dry_run:
+                return cast(StudyExtensionPlan, service.preview(
+                    study, path, target=target, code_policy=code_policy
+                ))
+            assert plan_hash is not None
+            return cast(StudyExtensionReceipt, service.apply(
+                study, path, plan_hash=plan_hash, target=target, code_policy=code_policy,
+                accept_code_change=accept_code_change,
+                accept_operational_changes=accept_operational_changes,
+            ))
+        except StudyExtensionConflict as error:
+            raise ValidationError(
+                str(error), code="STUDY_EXTENSION_CONFLICT",
+                details={"conflicts": error.conflicts},
+            ) from error
+        except (KeyError, FileNotFoundError) as error:
+            raise NotFoundError("Study origin or configuration was not found.") from error
+        except (WorkYamlError, ValueError, TypeError, ImportError) as error:
+            raise ValidationError(str(error), code="STUDY_EXTENSION_REJECTED") from error
+
+    def get_study_series(self, series_id: str) -> dict[str, Any]:
+        """Read a unified Study series, including verified imported collections."""
+        from lambdaforge.controlplane.StudyExtensionService import StudyExtensionService
+
+        service = StudyExtensionService(
+            project=self._project, results=self.results, catalog=self.catalog, jobs=self.jobs,
+        )
+        try:
+            return service.overview(series_id, include_live=True)
+        except (KeyError, FileNotFoundError):
+            try:
+                return self.results.imported_series(series_id)
+            except KeyError as error:
+                raise NotFoundError(f"Unknown Study series {series_id!r}.") from error
+            except ValueError as error:
+                raise ValidationError(str(error)) from error
+        except ValueError as error:
+            raise ValidationError(str(error)) from error
+
+    def refresh_study_series(self, series_id: str) -> dict[str, Any]:
+        """Verify and seal native terminal delta outcomes in an owned series."""
+        from lambdaforge.controlplane.StudyExtensionService import StudyExtensionService
+
+        service = StudyExtensionService(
+            project=self._project, results=self.results, catalog=self.catalog, jobs=self.jobs,
+        )
+        try:
+            service.refresh(series_id)
+        except (KeyError, FileNotFoundError) as error:
+            raise NotFoundError(f"Unknown owned Study series {series_id!r}.") from error
+        except ValueError as error:
+            raise ValidationError(str(error)) from error
+        return service.overview(series_id, include_live=True)
+
     def query_studies(
         self,
         *,
@@ -768,6 +870,9 @@ class LambdaForgeAPI:
 
     def _iter_study_run_rows(self, selector: str) -> Iterator[dict[str, Any]]:
         """Stream lightweight run metadata within project scope without loading heavy artifacts."""
+        if re.fullmatch(r"series-[0-9a-f]{24}", selector):
+            yield from self.get_study_series(selector)["runs"]
+            return
         if "/" in selector or "\\" in selector or Path(selector).is_absolute():
             resolved = self._require_project_path(selector, label="selector")
             if not resolved.is_dir():
@@ -818,9 +923,50 @@ class LambdaForgeAPI:
     # ------------------------------------------------------------------
     # Jobs, Cancellation, Recovery & Operational Health
     # ------------------------------------------------------------------
+    def archive_policy(self, cluster: str) -> ArchivePolicy | None:
+        """Inspect the validated policy without connecting to a provider."""
+        return self.jobs.archive_policy(cluster)
+
+    def configure_archive(self, cluster: str, policy: ArchivePolicy | None) -> Path:
+        """Persist the archive policy in the selected project's catalog."""
+        self._require_project_path(self.project_root / "lambdaforge.clusters.yaml")
+        return self.catalog.set_archive_policy(
+            cluster, policy, path=self.project_root / "lambdaforge.clusters.yaml"
+        )
+
+    def retire_lineage(self, key: str, *, plan_hash: str = "") -> dict[str, Any]:
+        """Preview local history or Execution retirement and apply a reviewed scope."""
+        from lambdaforge.api.retirement import retire
+
+        return retire(self, key, plan_hash)
+
+    def archive_job(self, job_id: str, *, dry_run: bool = True) -> ArchivePlan | ArchiveStatus:
+        """Preview or archive one terminal Job."""
+        return self.jobs.archive_job(job_id, dry_run=dry_run)
+
+    def archive_work(self, selector: str, *, dry_run: bool = True) -> ArchivePlan | ArchiveStatus:
+        """Preview or archive the current native Job of a Work or Study."""
+        return self.jobs.archive_work(selector, dry_run=dry_run)
+
+    def archive_status(self, job_id: str) -> ArchiveStatus:
+        """Read one Job's archive state and verified physical placement."""
+        return self.jobs.archive_status(job_id)
+
+    def download_job_artifact(
+        self, job_id: str, name: str, destination: str | Path, *,
+        run_id: str | None = None, attempt: int | None = None,
+    ) -> Path:
+        """Download a verified managed artifact inside the selected project."""
+        path = Path(destination).expanduser()
+        candidate = path if path.is_absolute() else self.project_root / path
+        self._require_project_path(candidate, label="artifact destination")
+        return self.jobs.download_job_artifact(
+            job_id, name, candidate, run_id=run_id, attempt=attempt
+        )
+
     def list_jobs(self, *, refresh: bool = False) -> list[dict[str, Any]]:
         """List tracked jobs via project-scoped JobService."""
-        records = self.jobs.list(refresh=refresh)
+        records = self.jobs.list(refresh=refresh, archive_on_success=False)
         return [
             {
                 "job_id": record.job_id,

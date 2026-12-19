@@ -132,7 +132,7 @@ def test_fresh_provider_uncertainty_blocks_before_native_cancel(workspace, monke
     approved(approvals, proposal)
     original = jobs.get
 
-    def uncertain(job_id, *, refresh=True, include_study=True):
+    def uncertain(job_id, *, refresh=True, include_study=True, archive_on_success=False):
         record = original(job_id, refresh=False)
         return record.with_updates(state=JobState.UNKNOWN) if refresh else record
 

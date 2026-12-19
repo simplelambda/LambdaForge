@@ -44,7 +44,9 @@ def test_apply_reuses_twenty_executes_fifteen_via_native_runner_and_keeps_histor
     svc = service(project)
     plan = svc.preview(origin.execution_id, project["path"])
     launched = capture_preparation(monkeypatch)
-    accepted = svc.apply(origin.execution_id, project["path"], plan_hash=plan["plan_hash"])
+    accepted = svc.apply(
+        origin.execution_id, project["path"], plan_hash=plan["plan_hash"], accept_code_change=True
+    )
     assert accepted["created"] and accepted["state"] == "submitted"
     assert len(launched) == 1
     request_path = svc.jobs.store.root / "submissions" / accepted["job_id"] / "request.json"
@@ -54,7 +56,9 @@ def test_apply_reuses_twenty_executes_fifteen_via_native_runner_and_keeps_histor
     assert request["config"] != str(project["path"])
     assert project["path"].read_text().count("0.5") == 1
     assert WorkConfig.from_yaml(request["config"]).planned_runs == 15
-    repeated = svc.apply(origin.execution_id, project["path"], plan_hash=plan["plan_hash"])
+    repeated = svc.apply(
+        origin.execution_id, project["path"], plan_hash=plan["plan_hash"], accept_code_change=True
+    )
     assert not repeated["created"] and repeated["job_id"] == accepted["job_id"]
     assert len(launched) == 1
 
@@ -97,7 +101,12 @@ def test_changed_plan_creates_no_native_job(project, monkeypatch):
     launched = capture_preparation(monkeypatch)
     project["path"].write_text(project["path"].read_text().replace("- 1.0", "- 1.5"))
     with pytest.raises(ValueError, match="plan changed"):
-        svc.apply(origin.execution_id, project["path"], plan_hash=plan["plan_hash"])
+        svc.apply(
+            origin.execution_id,
+            project["path"],
+            plan_hash=plan["plan_hash"],
+            accept_code_change=True,
+        )
     assert not launched and svc.jobs.list(refresh=False) == ()
 
 
@@ -115,11 +124,18 @@ def test_handoff_failure_is_durable_and_not_blindly_duplicated(project, monkeypa
         module, "subprocess", SimpleNamespace(Popen=fail, DEVNULL=subprocess.DEVNULL)
     )
     with pytest.raises(OSError, match="synthetic launch"):
-        svc.apply(origin.execution_id, project["path"], plan_hash=plan["plan_hash"])
+        svc.apply(
+            origin.execution_id,
+            project["path"],
+            plan_hash=plan["plan_hash"],
+            accept_code_change=True,
+        )
     state = StudySeriesStore(svc.project).read(plan["study_series_id"])
     assert state["operations"][0]["state"] == "dispatching"
     assert len(svc.jobs.list(refresh=False)) == 1
-    previous = svc.apply(origin.execution_id, project["path"], plan_hash=plan["plan_hash"])
+    previous = svc.apply(
+        origin.execution_id, project["path"], plan_hash=plan["plan_hash"], accept_code_change=True
+    )
     assert not previous["created"] and previous["job"]["state"] == "failed"
     assert len(svc.jobs.list(refresh=False)) == 1
 
@@ -134,7 +150,10 @@ def test_concurrent_apply_returns_one_native_job(project, monkeypatch):
         replies = list(
             pool.map(
                 lambda _: svc.apply(
-                    origin.execution_id, project["path"], plan_hash=plan["plan_hash"]
+                    origin.execution_id,
+                    project["path"],
+                    plan_hash=plan["plan_hash"],
+                    accept_code_change=True,
                 ),
                 range(2),
             )
@@ -157,7 +176,9 @@ def test_snapshot_preserves_relative_inputs_and_implicit_name(project, monkeypat
     svc = service(project)
     plan = svc.preview(origin.execution_id, project["path"])
     capture_preparation(monkeypatch)
-    accepted = svc.apply(origin.execution_id, project["path"], plan_hash=plan["plan_hash"])
+    accepted = svc.apply(
+        origin.execution_id, project["path"], plan_hash=plan["plan_hash"], accept_code_change=True
+    )
     config = WorkConfig.from_yaml(accepted["snapshot"])
     assert config.name == origin.name
     assert config.source.parent == project["path"].parent
@@ -176,7 +197,9 @@ def test_preparation_rejects_executable_changes_after_accepted_plan(project, mon
     svc = service(project)
     plan = svc.preview(origin.execution_id, project["path"])
     capture_preparation(monkeypatch)
-    accepted = svc.apply(origin.execution_id, project["path"], plan_hash=plan["plan_hash"])
+    accepted = svc.apply(
+        origin.execution_id, project["path"], plan_hash=plan["plan_hash"], accept_code_change=True
+    )
     project["code"].write_text(project["code"].read_text() + "\n# changed executable sources\n")
     with pytest.raises(ValueError, match="Pinned submission configuration/code/inputs changed"):
         ControlPlane(svc.catalog, jobs=svc.jobs).submit(

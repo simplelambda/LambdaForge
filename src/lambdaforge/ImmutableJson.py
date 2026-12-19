@@ -4,12 +4,36 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NoReturn, SupportsIndex
 from uuid import uuid4
+
+
+def canonical_json_value(value: Any) -> Any:
+    """Detach a JSON value, rejecting invalid keys or values before they can be coerced."""
+    def normalize(item: Any) -> Any:
+        if isinstance(item, Mapping):
+            if not all(isinstance(key, str) for key in item):
+                raise ValueError("Canonical JSON mappings require string keys.")
+            return {key: normalize(child) for key, child in item.items()}
+        if isinstance(item, (list, tuple)):
+            return [normalize(child) for child in item]
+        if item is None or isinstance(item, (str, bool, int)):
+            return item
+        if isinstance(item, float) and math.isfinite(item):
+            return item
+        raise ValueError("Canonical JSON requires finite numbers and JSON values.")
+
+    try:
+        return normalize(value)
+    except RecursionError as error:
+        raise ValueError(
+            "Canonical JSON cannot contain cyclic or excessively nested values."
+        ) from error
 
 
 class FrozenJsonMapping(dict[str, Any]):

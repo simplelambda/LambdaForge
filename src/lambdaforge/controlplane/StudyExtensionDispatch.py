@@ -18,7 +18,9 @@ from lambdaforge.work.extension_runtime import (
 )
 
 
-def native_delta_contract(config: Any) -> dict[str, Any]:
+def native_delta_contract(
+    config: Any, *, fixed_input_identities: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Placement-independent science; explicit seeds are literal, not a host namespace."""
     import json
 
@@ -42,7 +44,8 @@ def native_delta_contract(config: Any) -> dict[str, Any]:
         "name": config.name,
         "work_name": definition.name,
         "work_class": definition.work_class,
-        "parameters": _identity_values(definition.parameters, config.source.parent),
+        "parameters": fixed_input_identities if fixed_input_identities is not None
+        else _identity_values(definition.parameters, config.source.parent),
         "variants": [dict(value) for value in definition.variants],
         "seeds": list(definition.seeds), "objective": dict(definition.objective or {}),
         "resources": definition.resources.to_dict(),
@@ -230,6 +233,7 @@ def prepared_entrypoint(
                     proof["environment_id"],
                     [proof["contract"]],
                     bool(proof.get("sparse_sweeps")),
+                    bool(proof.get("structured_sweep_points")),
                 ]
             ),
         ),

@@ -326,6 +326,7 @@ class StorageService:
         apply: bool = False,
         local_run_root: str | None = None,
         deleting_jobs: Sequence[str] = (),
+        archive_digest: str | None = None,
     ) -> dict[str, Any]:
         """Preview or delete one exact job workspace without touching shared state."""
         if self.jobs.series_dependents(job_id):
@@ -357,7 +358,7 @@ class StorageService:
             cluster,
             "delete-job",
             descriptor,
-            references={"job_id": job_id},
+            references={"job_id": job_id, "archive_digest": archive_digest},
             apply=apply,
         )
 
@@ -405,7 +406,10 @@ class StorageService:
                 )
             if operation == "delete-job":
                 return StorageOperations.delete_job(
-                    descriptor, str((references or {})["job_id"]), apply=apply
+                    descriptor,
+                    str((references or {})["job_id"]),
+                    apply=apply,
+                    archive_digest=(references or {}).get("archive_digest"),
                 )
             if operation == "compact-job":
                 return StorageOperations.compact_job(
@@ -527,8 +531,9 @@ class StorageService:
             active = PythonRuntimeResolver().active(profile, transport)
             if active is not None and active.ready:
                 yield "active-python-runtime", active.executable
-            yield "legacy-active-environment", pointer(
-                PurePosixPath(profile.workspace) / ".lambdaforge" / "active-environment"
+            yield (
+                "legacy-active-environment",
+                pointer(PurePosixPath(profile.workspace) / ".lambdaforge" / "active-environment"),
             )
 
     @classmethod

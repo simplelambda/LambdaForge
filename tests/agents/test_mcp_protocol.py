@@ -243,6 +243,10 @@ def test_trusted_validation_import_prints_do_not_corrupt_stdio(tmp_path: Path):
 
     async def scenario():
         async with Client(parameters, read_timeout_seconds=30) as client:
+            tools = {item.name: item for item in (await client.list_tools()).tools}
+            schema = tools["validate_work"].input_schema
+            assert schema["required"] == ["config"]
+            assert schema["properties"]["config"]["type"] == "string"
             validation = await client.call_tool("validate_work", {"config": "work.yaml"})
             assert validation.structured_content["status"] == "ok"
             assert (await client.call_tool("project_info")).structured_content["status"] == "ok"

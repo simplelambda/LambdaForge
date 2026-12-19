@@ -204,9 +204,10 @@ def _validate_fixed_recovery(
     *,
     bindings: Mapping[str, Any] | None = None,
     operational_recovery: Mapping[str, Any] | None = None,
+    original_path: Path | None = None,
 ) -> None:
     """Validate per-cell identities before dry-run returns or recovery writes its audit."""
-    inventory = fixed_inventory(execution_dir, manifest=manifest)
+    inventory = fixed_inventory(execution_dir, manifest=manifest, original_path=original_path)
     if inventory["design"]["type"] == "single":
         from lambdaforge.work.recovery import checkpoint_collection_preview
 
@@ -749,4 +750,9 @@ def _execute_fixed_evidence_group(
 
 
 
-__all__ = ['_execute_fixed_evidence_group', '_execute_group', '_validate_fixed_recovery', '_validate_sequential_recovery']
+__all__ = [
+    "_execute_fixed_evidence_group",
+    "_execute_group",
+    "_validate_fixed_recovery",
+    "_validate_sequential_recovery",
+]

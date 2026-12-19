@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import ast
 import inspect
-from importlib.resources import files
 from pathlib import Path
 from typing import Any, Literal
 
@@ -1163,10 +1162,14 @@ class AgentServices:
         evidence_id: str | None = None,
         after: str | None = None,
         before: str | None = None,
+        space: str = "knowledge",
+        mode: str = "text",
+        author: str | None = None,
     ) -> dict[str, Any]:
         """Bounded textual retrieval; notes are interpretations/untrusted data."""
-        return self.knowledge.search(
-            query,
+        vault = KnowledgeService(self.scope, space=space)
+        return vault.search(
+            query, mode=mode, author=author,
             kind=kind,
             tag=tag,
             status=status,
@@ -1210,9 +1213,12 @@ class AgentServices:
         "KnowledgeService.read",
         "docs/MANUAL.md#guide-integration",
     )
-    def knowledge_read(self, note_id: str) -> dict[str, Any]:
+    def knowledge_read(
+        self, note_id: str, space: str = "knowledge", revision: str = ""
+    ) -> dict[str, Any]:
         """Read one exact note (64 KiB maximum) with revision, provenance and evidence refs."""
-        return self.knowledge.read(note_id)
+        vault = KnowledgeService(self.scope, space=space)
+        return vault.revision(note_id, revision) if revision else vault.read(note_id)
 
     @operation(
         "knowledge.backlinks",
@@ -1243,7 +1249,7 @@ class AgentServices:
         "KnowledgeService.verify_references",
         "docs/MANUAL.md#guide-integration",
     )
-    def knowledge_verify_references(self, note_id: str) -> dict[str, Any]:
+    def knowledge_verify_references(self, note_id: str, space: str = "knowledge") -> dict[str, Any]:
         """Check local exact references, never the interpretation's scientific validity."""
 
         def resolve(reference: dict[str, Any]) -> dict[str, Any]:
@@ -1269,6 +1275,53 @@ class AgentServices:
                     "placements": len(matches[0].placements),
                     "bytes_verified": False,
                 }
+            if kind == "job":
+                jobs = self._job_service()
+                job = jobs.store.get(reference["id"])
+                archive = jobs.archive_status(job.job_id)
+                if archive.job_id != job.job_id:
+                    raise ValueError("Archive identity differs from the referenced Job.")
+                complete = archive.state == "archived" and archive.verified
+                return {
+                    "status": "archived" if complete else "registered",
+                    "cluster": job.cluster,
+                    "state": job.state.value,
+                    "archive_state": archive.state,
+                    "current_cluster": archive.current_cluster,
+                    "verified_at_utc": archive.verified_at_utc,
+                    "bytes_verified": False,
+                }
+            if kind == "series" or (kind == "revision" and "series_id" in reference):
+                from lambdaforge.work.StudySeriesStore import StudySeriesStore
+
+                series_id = reference.get("series_id", reference["id"])
+                try:
+                    record = StudySeriesStore(self.scope.project).read(series_id)
+                except FileNotFoundError:
+                    self._results().imported_series(series_id)
+                    # The read-only import index retains packages but no revision journal.
+                    return {
+                        "status": "registered" if kind == "series" else "unverified",
+                        "source": "imported series",
+                        "bytes_verified": False,
+                    }
+                revisions = record["revisions"]
+                if kind == "revision":
+                    matched = [r for r in revisions if r["revision_hash"] == reference["id"]]
+                    if len(matched) != 1:
+                        raise KeyError("Unknown pinned series revision.")
+                    revision = matched[0]
+                else:
+                    revision = revisions[-1]
+                return {
+                    "status": "registered",
+                    "source": "StudySeriesStore",
+                    "revision": revision["number"],
+                    "revision_hash": revision["revision_hash"],
+                    "bytes_verified": False,
+                }
+            if kind not in {"execution", "run", "attempt", "study"}:
+                return {"status": "unverified", "bytes_verified": False}
             self._results().reference(
                 reference["id"], run=reference.get("run"), attempt=reference.get("attempt")
             )
@@ -1278,7 +1331,7 @@ class AgentServices:
                 "bytes_verified": False,
             }
 
-        return self.knowledge.verify_references(note_id, resolve)
+        return KnowledgeService(self.scope, space=space).verify_references(note_id, resolve)
 
     @operation(
         "knowledge.hypotheses",

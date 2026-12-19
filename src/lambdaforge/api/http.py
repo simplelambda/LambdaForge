@@ -229,6 +229,10 @@ class _ForgeRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, api.capabilities())
         elif path == "/api/v1/project":
             self._send_json(HTTPStatus.OK, api.project_info())
+        elif path.startswith("/api/v1/studies/series/"):
+            self._send_json(
+                HTTPStatus.OK, api.get_study_series(unquote(path.rsplit("/", 1)[-1]))
+            )
         elif path == "/api/v1/clusters":
             self._send_json(HTTPStatus.OK, {"clusters": api.list_clusters()})
         elif path == "/api/v1/resources":
@@ -321,6 +325,30 @@ class _ForgeRequestHandler(BaseHTTPRequestHandler):
             if not config_path:
                 raise ValidationError("Field 'config_path' is required.")
             self._send_json(HTTPStatus.OK, api.validate_work_config(str(config_path)))
+        elif path == "/api/v1/studies/extend":
+            for key in ("study", "config_path"):
+                if not isinstance(body.get(key), str) or not body[key]:
+                    raise ValidationError(f"Field {key!r} is required and must be a string.")
+            for key in ("plan_hash", "target", "code_policy"):
+                if body.get(key) is not None and not isinstance(body[key], str):
+                    raise ValidationError(f"Field {key!r} must be a string.")
+            dry_run = body.get("dry_run", True)
+            response = api.extend_study(
+                body["study"], body["config_path"],
+                dry_run=dry_run, plan_hash=body.get("plan_hash"), target=body.get("target"),
+                code_policy=body.get("code_policy", "revisioned"),
+                accept_code_change=body.get("accept_code_change", False),
+                accept_operational_changes=body.get("accept_operational_changes", False),
+            )
+            self._send_json(
+                HTTPStatus.ACCEPTED if not dry_run and response.get("created") else HTTPStatus.OK,
+                response,
+            )
+        elif path == "/api/v1/studies/series/refresh":
+            series_id = body.get("series_id")
+            if not isinstance(series_id, str) or not series_id:
+                raise ValidationError("Field 'series_id' is required and must be a string.")
+            self._send_json(HTTPStatus.OK, api.refresh_study_series(series_id))
         elif path == "/api/v1/works/execute":
             config_path = body.get("config_path")
             if not config_path:

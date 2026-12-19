@@ -54,6 +54,7 @@ This is the single public framework manual; detailed guides are chapters here. I
   - [Explicit promotion from an ordinary Work](#guide-work-results-explicit-promotion-from-an-ordinary-work)
   - [Portable evidence and remote availability](#guide-work-results-portable-evidence-and-remote-availability)
   - [Evidence across fixed Study extensions](#guide-work-results-evidence-across-fixed-study-extensions)
+  - [Archive completed provider Jobs](#guide-job-archive)
 - [22. Durable scientific products: implemented foundation](#guide-products)
   - [Identities and contracts](#guide-products-identities-and-contracts)
   - [Explicit publication API](#guide-products-explicit-publication-api)
@@ -3137,6 +3138,67 @@ Use the CLI materialization commands to preview the exact source, destination an
 See [the executable example](../examples/work_results/README.md) for Study → selected ModelSet →
 independent visualization Work → custom HTML → export/import, without repeating training.
 
+<a id="guide-job-archive"></a>
+
+### Archive completed provider Jobs
+
+Enable `storage.archive` in the compute cluster profile in `lambdaforge.clusters.yaml`.
+
+```yaml
+clusters:
+  compute:
+    storage:
+      archive:
+        path: /mnt/bulk/lambdaforge/{project}/{study}/{job_id}
+        mode: move
+        trigger: on_success
+        scope: job_complete
+```
+
+With a mounted destination, the compute host copies directly to the mount. Set
+`destination_cluster: vault` to use the absolute path on a named storage profile. LambdaForge
+probes direct SSH routes and uses the controller as a streaming relay only with
+`allow_relay: true`. The destination parent is created on apply. Use a storage location with
+appropriate permissions and retain the destination profile for future access.
+
+Supported template components are `{project}` (project ID), `{cluster}`, `{date}` (Job creation
+date in UTC), `{experiment}`, `{study}`, `{work}` (Job display name), and the required final
+`{job_id}`. Variables are sanitized. The default `mode: copy` preserves the compute workspace.
+`mode: move` publishes a verified copy, persists its location, then releases the exact owned
+workspace. `scope: job_complete` includes the Job's managed results, artifacts, checkpoints,
+telemetry and logs. Independently managed datasets, products and externally published files keep
+their own storage contracts.
+
+```bash
+lf clusters archive compute --path '/mnt/bulk/{project}/{job_id}' --mode move
+lf clusters archive compute --path '/mnt/bulk/{project}/{job_id}' --mode move --apply
+lf jobs archive JOB_ID --json
+lf jobs archive JOB_ID --apply
+lf jobs archive WORK_OR_STUDY --work --apply
+lf jobs archive-status JOB_ID --json
+lf results show JOB_ID --view outputs --run RUN_ID
+lf jobs download-artifact JOB_ID artifact-name ./output --run-id RUN_ID
+```
+
+The archive command previews the destination and logical reclaimable bytes by default.
+`on_success` runs when the CLI controller or native monitor observes success. A failed operation stays visible in
+`archive-status` and can be retried explicitly. To retain an unsuccessful Job in a backup,
+use manual `copy` with `allow_failed: true`. Archive moves require a self-contained terminal
+workspace and honor native recovery, active consumer, and queue protections. Fleet Jobs and
+Executions stored outside the provider workspace require their existing export or retention flows.
+
+A moved Job keeps its provider identity and uses the archive transport for Work and Study
+inspection, artifact download and export. Fixed Study extensions still dispatch on their
+reviewed compute placement. The archive host needs a compatible LambdaForge Python and access
+to the exact referenced inputs for native extension validation. Published products outside the
+Job tree need to be accessible to any export that includes them. Retain the controller Job
+record as the archive's placement index. Disable future archives with
+`lf clusters archive compute --disable --apply`.
+
+Python clients can use `ArchivePolicy` from `lambdaforge.api` and the
+`LambdaForgeAPI.configure_archive`, `archive_policy`, `archive_job`, `archive_work`,
+`archive_status`, and `download_job_artifact` methods.
+
 <a id="guide-work-results-evidence-across-fixed-study-extensions"></a>
 
 ### Evidence across fixed Study extensions
@@ -3595,7 +3657,7 @@ For adaptive searches these counts describe the current bounded proposal window 
 candidate ceiling), not a promise to execute every proposal. Required replication becomes an
 obligation only after a candidate is proposed. Fixed-sweep counts cover the complete authored design.
 
-For selective extra combinations, `sweep.include` adds complete active scalar points without
+For selective extra combinations, `sweep.include` adds complete active JSON points without
 expanding the base Cartesian domains. `sweep.candidates` instead selects only explicit points
 inside space. Both use the same activation authority and reject inactive/missing keys. An exact
 existing base point in include is reused, not duplicated. See the examples and incremental
@@ -3650,8 +3712,11 @@ importing or modifying any consumer project.
 
 Edit the original YAML, then preview `lf studies extend JOB --config PATH --dry-run`. Review the retained Runs, target and new cells before applying the plan hash.
 
-The origin must be an owned, successful **fixed sweep with explicit seeds**, including a
-conditional sweep. Grow its candidate set **or** append seeds. For a rectangular design without
+The origin must be an owned, terminal **fixed sweep with explicit seeds** and at least one
+verified successful cell, including a conditional sweep. A partial terminal origin retains
+its successful Runs; old incomplete cells remain in the design but are not scheduled by Extend.
+Active/unknown origins and origins without a valid terminal result are not accepted.
+Grow its candidate set **or** append seeds. For a rectangular design without
 explicit points, add values to one existing dimension at a time. Complete each revision before
 extending again. Conditional/selective extensions compare exact active candidate dictionaries.
 Reordering/inserting values is supported; removing candidates, changing science, or adding values
@@ -3687,6 +3752,27 @@ Omitting `--dry-run` still previews only. Preview never writes revisions, reserv
 seeds or downloads model/checkpoint/artifact/epoch-history bytes. Explicit typed input verification
 may hash input content. Validation imports the actual Work; an agent READ/PLAN session does not
 automatically authorize that import. No unrestricted MCP apply operation is exposed.
+
+Read `comparison.counts` (`reused`, `new`, `total`, and `incomplete` when applicable),
+`comparison.operational_changes`, `code_compatibility`, and `required_approvals` in the
+preview. Apply also needs `--accept-code-change` for a new code/runtime cohort and
+`--accept-operational-changes` for altered native `resources` or `execution` policy.
+The reviewed hash and approvals are recorded separately. A `with:` argument (including
+worker-count arguments) remains scientific unless a native contract recognizes it;
+extension does not infer operational meaning from the argument name.
+
+Python: `LambdaForgeAPI(project_root=...).extend_study(study, config_path, *, dry_run=True,
+plan_hash=None, target=None, code_policy="revisioned", accept_code_change=False,
+accept_operational_changes=False)`. Apply with `dry_run=False` and the reviewed hash.
+The typed `StudyExtensionReceipt` includes `study_series_id`, `state`, `created`, and
+the native `job_id`/`job` when there is a delta. Incompatible science produces
+`STUDY_EXTENSION_CONFLICT` with `details.conflicts[].field` and `.reason` (CLI JSON:
+`context.conflicts`). The reference HTTP client uses the same arguments at
+`POST /api/v1/studies/extend`. Both preview and apply require `OPERATE` because
+native validation imports consumer code. `GET /api/v1/studies/series/{id}` (`READ`)
+shows required and verified counts and, for owned series, a separate live
+`observed_completed` count. `POST /api/v1/studies/series/refresh` (`OPERATE`, body
+`{"series_id": "..."}`) verifies and seals native terminal outcomes.
 
 <a id="guide-study-extensions-regularization-example"></a>
 
@@ -3738,8 +3824,9 @@ This adds exactly two candidates, not every combination with λ=0.2/0.3. With fo
 seeds, it requests eight new Runs. Use your actual Work argument names. Every included point must
 provide **all active dimensions and no inactive ones**. The `max` control therefore has neither
 `heat` nor `lambda_`. Inclusion is a union: a point already in the base is not run twice;
-duplicate entries inside `include` are rejected. Values are finite JSON scalars, not lists of
-values or branch-domain shorthand. Existing include entries must remain in subsequent revisions.
+duplicate entries inside `include` are rejected. Each field is one JSON value, including a
+list or object if the Work accepts it; it does not expand into a domain. Existing include
+entries must remain in subsequent revisions.
 
 Advanced `sweep.candidates` instead executes **only** the listed complete points within the exact
 declared `space`; it does not enumerate that space. It is mutually exclusive with `include`.
@@ -3763,6 +3850,21 @@ is referenced, never copied into another Execution or renumbered on disk. Candid
 exact normalized parameters, not Trial ordinal or name; `true`, `1` and `1.0` stay distinct.
 References retain original Trial, Execution/Run/Attempt, seed, input identity and result checksum.
 Global CodeIdentity and Run-ID algorithms are unchanged.
+Structured values use exact canonical JSON: object keys must be strings and their ordering
+does not matter; lists retain ordering and numbers must be finite.
+
+After a successful native retry, use the successful Job ID to preview. Its published result
+locates the Execution, or the exact recovery reference does if that Job result is absent.
+The Execution must still belong to its original owner on the same cluster; conflicting
+pointers are rejected. The series records both the successful Job and the Execution owner.
+If the retry used an approved code change, each completed Attempt is checked against its own
+code and the original cell definition. Older Attempt records without a code field can be
+verified using the exact Job's native recovery audit and the stored fingerprint. Those Runs
+remain in the same Study, but their code cohorts are shown and analysed separately.
+
+For a project inside a Git monorepo, extension review limits the working-tree diff and untracked
+files to the project root. It still records the repository revision and does not change native
+Run identities.
 
 The default `--code-policy revisioned` no longer requires a clean original repository. Exact native
 code identity or a clean same-HEAD/YAML-only proof permits compatible cumulative inference as before.
@@ -3791,7 +3893,9 @@ the project remain unsupported. `--code-policy strict` retains the earlier equiv
 Native configuration, input and per-Run checks preserve Work class, fixed parameters, exact
 file/dataset/product content, objective/direction, metric semantics, seeds and publication
 contracts. Aggregate and authoritative latest Attempts must agree. Failed/pruned/incomplete
-required cells must first be repaired with native retry; they are not completed evidence.
+origin cells do not count as completed evidence and are not scheduled in the delta.
+If those cells should be repaired and counted, run native retry before extending;
+an existing reviewed series refuses changed origin evidence.
 
 Historical Trial ordering is reconstructed from the Execution-owned `authored.yaml` snapshot,
 not the edited original YAML. Its exact JSON values must equal frozen `configuration.json`;
@@ -3821,17 +3925,16 @@ Different code revisions do not become equivalent merely by fixing configuration
 This is not full filesystem attestation of arbitrary installed binaries. Strict retained execution
 rejects different frameworks/runtimes/GPU types. Remote unmanaged environments,
 local GPU extensions, migration, Fleet, adaptive HPO, automatic sequential replication,
-structured dimensions and composed Works remain outside this contract.
+and composed Works remain outside this contract.
 They are never silently replayed as a full experiment or single-host substitute.
 
 <a id="guide-study-extensions-cumulative-analysis"></a>
 
 ### Cumulative analysis
 
-The research catalogue groups opt-in revisions under one series. Its workspace shows cumulative
-Runs/metrics/plots, revision and native Job links, and history. Linked Jobs retain normal logs,
-cancellation and Resume controls; physical Jobs remain in Advanced Jobs and `lf jobs`.
-Other Studies and native selectors keep their existing meaning.
+The series view groups cumulative Runs, metrics, revisions and native Job links.
+Linked Jobs retain normal logs, cancellation and recovery; physical Jobs remain available in
+`lf jobs`. Other Studies and native selectors keep their existing meaning.
 
 `StudyExtensionService.overview()` projects exact metadata; `.analysis()` uses StudyAnalysis,
 paired seeds and an independent accumulated evidence fingerprint. It does not overwrite an origin
@@ -3880,10 +3983,14 @@ remain attached to the new Job; previous successful revisions are not repeated. 
 full Study must be restarted. Recovery discovery ignores unrelated local project Executions.
 
 Referenced Jobs/Executions and managed environments stay protected from deletion/GC. Series export
-is a read-only collection of native Execution packages plus journal and cumulative JSON/HTML;
-partial failures are preserved with a receipt. Native packages can be imported individually as
-read-only evidence. Executable series adoption/migration is unsupported. Exporting a single
-Execution never pretends to include its whole series.
+is a read-only collection of full native Execution packages plus journal and cumulative JSON/HTML;
+partial failures are preserved with a receipt. `lf import PATH --apply` or
+`ResultStore.import_export(PATH, apply=True)` verifies/registers a version-2 collection
+and its unified view. Read it with `lf studies show SERIES --json` or
+`ResultStore.imported_series(SERIES)`. Each cell links to an exact native package for
+its curves and artifacts. Packages can still be imported individually.
+Executable series adoption/migration is unsupported. Exporting a single Execution
+never pretends to include its whole series.
 
 <a id="guide-study-extensions-verification-boundary"></a>
 
@@ -6704,8 +6811,7 @@ nor indexes, plugins, desktop settings or unrelated Markdown; it is not `lf expo
 recovery package. MCP previews with `knowledge_export(destination)`; actual export uses the same
 separate human approval workflow for action `knowledge.export` and binds the entire note inventory.
 Obsidian mode uses the same Markdown and an optional empty .obsidian directory: no app/plugins/CLI
-required, existing preferences preserved. External vault configuration and semantic/hybrid search
-remain pending. Text retrieval works offline without an LLM key.
+required, existing preferences preserved. External vault configuration remains pending. Text retrieval works offline without an LLM key.
 
 `knowledge_obsidian_status` only inspects configuration/PATH/desktop hints; installed/running/
 compatible are **not** assumed. Explicit local CLI probes use bounded `obsidian version`, and
@@ -6747,7 +6853,7 @@ bounded native reads. A text artifact preview is explicit, ownership/integrity c
 Tests cover protocol/stdio/resources/prompts, isolation, malformed inputs, external note edits,
 revision conflicts, duplicates, assets and one deterministic native CPU Work with durable evidence.
 The reference Agent Skills validator checks all 24 packages. Approved-note and loopback HTTP
-protocol/security tests pass. Remaining scientific actions, semantic retrieval, complete domain
+protocol/security tests pass. Remaining scientific actions, complete domain
 tool/resource/prompt coverage, second vendor-client E2E and full GUI
 conversations remain explicit gates in the ledger.
 
@@ -6756,3 +6862,33 @@ Standards: [MCP](https://modelcontextprotocol.io/specification/latest),
 [Agent Skills](https://agentskills.io/specification).
 
 <a id="guide-graph-science"></a>
+
+## Project memory and local retirement
+
+The local Studio build adds `KnowledgeService(scope, space="memory")`. The default space
+is `knowledge`. Each vault stores Markdown under its own root, `agent-memory/` or
+`knowledge/`. Initialize explicitly. Version 1 defaults to personal knowledge and is
+upgraded on edit. Version 2 records space, editor, source and reason. Use `history`,
+`revision` and `restore` with an exact current revision. Archive before permanent
+`purge`. Purge removes active Markdown and managed snapshots. Audit, backups, reviewed
+requests and old index backups have independent retention.
+
+Search accepts text, semantic or hybrid mode. The offline concept vector covers a limited
+English and Spanish research vocabulary. Python callers can supply a local encoder and a
+unique model/configuration ID. SQLite caches overlapping chunks by revision. Rebuild only
+the derived index. Back up the entire closed project including hidden .lambdaforge data.
+Keep the explicit project_id in pyproject.toml when relocating. Agent edits require human
+review through ApprovalService. Proposals expire after at most 900 seconds.
+
+Use `{"kind":"series","id":series_id}` for the latest registered revision and
+`{"kind":"revision","series_id":series_id,"id":revision_hash}` for a pinned revision.
+An imported series index can confirm registration but cannot validate a revision without
+its journal. Job references include the last recorded placement and archive state.
+Only a verified, completed archive is marked archived. Checking metadata never probes a
+cluster, reads artifact bytes or validates a scientific claim.
+
+`LambdaForgeAPI.retire_lineage(key)` previews local Job history including recovery
+dependents, or one exact local Execution. Reapply with its plan_hash after review.
+Active, unknown, retained or archived Jobs are protected. The service records progress
+under .lambdaforge/retirements. Retry a partial operation with the same digest while
+the remaining scope matches. Inspect changed scope and preview again before confirming.

@@ -91,16 +91,17 @@ def remote_asset(
     expected_size: int | None = None,
 ) -> None:
     """Selected compressed binary transfer through the native Transport, outside HPO/heartbeat."""
-    import sys
-
     from lambdaforge.controlplane.ControlPlaneFactory import ControlPlaneFactory
 
     record = jobs.get(job_id, refresh=False, include_study=False)
-    profile = jobs.catalog.get(record.cluster)
-    transport = jobs.factory.transport(profile)
+    profile, transport, allowed = jobs.archives.evidence(record)
+    source = {
+        **source,
+        "owner": jobs.archives.relocate(record, str(source["owner"])),
+        "run_dir": jobs.archives.relocate(record, str(source["run_dir"])),
+    }
     # The owner must belong to this Job's native workspace or verified recovery placement.
     owner = str(source["owner"])
-    allowed = str(Path(record.work_dir).parent)
     if not Path(owner).is_relative_to(allowed):
         recovery = record.metadata.get("recovery_execution_dir")
         if not isinstance(recovery, str) or not Path(owner).is_relative_to(recovery):
@@ -133,11 +134,7 @@ def remote_asset(
         "gzip.GzipFile(fileobj=sys.stdout.buffer,mode='wb',compresslevel=1) as out: "
         "shutil.copyfileobj(data,out,1024*1024)\n"
     )
-    python = sys.executable if profile.transport == "local" else profile.python
-    for n in range(1, len(record.command) - 1):
-        if record.command[n : n + 2] == ("-m", "lambdaforge"):
-            python = record.command[n - 1]
-            break
+    python = jobs.evidence_python(record, profile)
     command = (
         *ControlPlaneFactory.reader_command(profile, preferred=python),
         "-c",

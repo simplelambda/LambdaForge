@@ -697,3 +697,11 @@ relojes originales, nunca fabrican frescura. Un incidente de origen solo se resu
 reciente del Job de recuperación auditado, no al aceptar el retry. No deduzcas recovery Fleet,
 rotación en vivo ni continuación de epochs de la disponibilidad de un checkpoint.
 Consulta `docs/MANUAL.es.md#guide-operational-reliability` y el registro de aceptación para requisitos pendientes.
+
+## Continuidad de investigación
+
+Usa el espacio memory de KnowledgeService para interpretación revisada de agentes y
+knowledge para el cuaderno personal. Las propuestas requieren revisión humana del
+plan firmado. Conserva los documentos Markdown, revisiones, auditoría y conversaciones
+de Studio al trasladar el proyecto. Solo los índices son reconstruibles. La retirada
+local exige el hash de la previsualización y respeta las retenciones de StudySeries.

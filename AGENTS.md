@@ -127,3 +127,17 @@ Document changed public behavior in English and Spanish and keep version claims 
 Do not bump a release version without a request or agreed release scope.
 Do not claim tests were run, integrations connected or requirements completed without evidence.
 Record unfinished work and limitations in the acceptance ledger; preserve a clear next step.
+
+## Research continuity in Studio builds
+
+Use KnowledgeService with explicit space "memory" for reviewed agent interpretation. Keep
+personal Markdown in "knowledge". Validate ownership and revision before restore or purge.
+Route agent proposals through signed ApprovalService requests. Only an interactive local
+reviewer may approve. Indexes and embeddings are derived. Preserve canonical Markdown,
+knowledge-history, approvals, audit and Studio conversation databases when moving a project.
+Studio owns ACP history. Use the public retirement preview and its exact digest. Keep
+StudySeries retention effective, including after interrupted operations.
+
+Verify pinned Study revisions against their owning series and immutable revision hash.
+An interrupted move can already have a verified copy. Report archived only after the
+native archive state is complete. Keep observation separate from rechecking bytes.

@@ -40,7 +40,9 @@ def test_retry_preparation_failure_keeps_reviewed_delta_and_series_ownership(pro
     svc = service(project)
     launches = capture_preparation(monkeypatch)
     plan = svc.preview(origin.execution_id, project["path"])
-    accepted = svc.apply(origin.execution_id, project["path"], plan_hash=plan["plan_hash"])
+    accepted = svc.apply(
+        origin.execution_id, project["path"], plan_hash=plan["plan_hash"], accept_code_change=True
+    )
     original_job = svc.jobs.get(accepted["job_id"], refresh=False)
     assert original_job.scheduler_id is None
     # This disposable local provider has prepared an owned workspace, but no Execution.
@@ -56,9 +58,10 @@ def test_retry_preparation_failure_keeps_reviewed_delta_and_series_ownership(pro
     retry = svc.jobs.get(handle.job_id, refresh=False)
     assert retry.retry_of == original_job.job_id
     assert retry.metadata["study_extension"] == original_job.metadata["study_extension"]
-    assert retry.metadata["pinned_scientific_identity"] == original_job.metadata[
-        "pinned_scientific_identity"
-    ]
+    assert (
+        retry.metadata["pinned_scientific_identity"]
+        == original_job.metadata["pinned_scientific_identity"]
+    )
     assert "recovery_execution_dir" not in retry.metadata
     assert "prepared_extension_attestation" not in retry.metadata
     assert len(launches) == 2
@@ -83,7 +86,9 @@ def test_twenty_to_thirty_five_to_fifty_six_preserves_every_identity(project, mo
     svc = service(project)
     launches = capture_preparation(monkeypatch)
     plan = svc.preview(origin.execution_id, project["path"])
-    first = svc.apply(origin.execution_id, project["path"], plan_hash=plan["plan_hash"])
+    first = svc.apply(
+        origin.execution_id, project["path"], plan_hash=plan["plan_hash"], accept_code_change=True
+    )
     pending = svc.overview(first["study_series_id"])
     assert pending["counts"]["completed"] == 20 and pending["counts"]["pending"] == 15
     delta = complete(svc, first, monkeypatch)
@@ -98,7 +103,10 @@ def test_twenty_to_thirty_five_to_fifty_six_preserves_every_identity(project, mo
     assert second_plan["comparison"]["counts"] == {"reused": 35, "new": 21, "total": 56}
     assert second_plan["budget"]["historical_attempts"] == 35
     second = svc.apply(
-        first["study_series_id"], project["path"], plan_hash=second_plan["plan_hash"]
+        first["study_series_id"],
+        project["path"],
+        plan_hash=second_plan["plan_hash"],
+        accept_code_change=True,
     )
     last = complete(svc, second, monkeypatch)
     assert len(last.runs) == 21
@@ -156,9 +164,13 @@ def test_conditional_selective_delta_and_successive_revision_use_native_evidence
         project["path"].write_text(yaml.safe_dump(raw))
         plan = svc.preview(selector, project["path"])
         assert plan["comparison"]["counts"] == {
-            "reused": 2 + index * 2, "new": 2, "total": 4 + index * 2
+            "reused": 2 + index * 2,
+            "new": 2,
+            "total": 4 + index * 2,
         }
-        applied = svc.apply(selector, project["path"], plan_hash=plan["plan_hash"])
+        applied = svc.apply(
+            selector, project["path"], plan_hash=plan["plan_hash"], accept_code_change=True
+        )
         selector = applied["study_series_id"]
         delta = complete(svc, applied, monkeypatch)
         assert len(delta.runs) == 2
@@ -180,39 +192,12 @@ def test_seed_extension_runs_only_twelve_new_cells(project, monkeypatch):
     capture_preparation(monkeypatch)
     plan = svc.preview(origin.execution_id, project["path"])
     assert plan["comparison"]["counts"] == {"reused": 20, "new": 12, "total": 32}
-    applied = svc.apply(origin.execution_id, project["path"], plan_hash=plan["plan_hash"])
+    applied = svc.apply(
+        origin.execution_id, project["path"], plan_hash=plan["plan_hash"], accept_code_change=True
+    )
     delta = complete(svc, applied, monkeypatch)
     assert {run.seed for run in delta.runs} == {73, 79, 83}
     assert svc.overview(applied["study_series_id"])["counts"]["completed"] == 32
-    from lambdaforge.tui.services import ConsoleServices
-
-    console = object.__new__(ConsoleServices)
-    console.catalog, console.jobs, console.results = svc.catalog, svc.jobs, svc.results
-    snapshot = {
-        "work": {
-            "items": [
-                {
-                    "execution_id": origin.execution_id,
-                    "name": "regularization",
-                    "study_expected": True,
-                },
-                {
-                    "primary_job_id": applied["job_id"],
-                    "name": "regularization",
-                    "study_expected": True,
-                },
-                {
-                    "primary_job_id": "job-unrelated",
-                    "name": "regularization",
-                    "study_expected": True,
-                },
-            ]
-        }
-    }
-    console._include_study_series(snapshot)
-    rows = snapshot["work"]["items"]
-    assert len(rows) == 2 and any(row.get("primary_job_id") == "job-unrelated" for row in rows)
-    assert any(row.get("study_series_id") == applied["study_series_id"] for row in rows)
     exported = svc.export(applied["study_series_id"], project["root"] / "exports")
     import json
     from pathlib import Path
@@ -231,7 +216,9 @@ def test_missing_delta_and_insufficient_cumulative_budget_fail_closed(project, m
     svc = service(project)
     capture_preparation(monkeypatch)
     plan = svc.preview(origin.execution_id, project["path"])
-    applied = svc.apply(origin.execution_id, project["path"], plan_hash=plan["plan_hash"])
+    applied = svc.apply(
+        origin.execution_id, project["path"], plan_hash=plan["plan_hash"], accept_code_change=True
+    )
     delta = complete(svc, applied, monkeypatch)
     raw = yaml.safe_load(project["path"].read_text())
     raw["seeds"].append(73)
@@ -260,15 +247,24 @@ def test_crash_before_native_job_is_reconciled_with_same_preallocated_id(project
 
     monkeypatch.setattr(SubmissionService, "enqueue", killed)
     with pytest.raises(SystemExit):
-        svc.apply(origin.execution_id, project["path"], plan_hash=plan["plan_hash"])
+        svc.apply(
+            origin.execution_id,
+            project["path"],
+            plan_hash=plan["plan_hash"],
+            accept_code_change=True,
+        )
     operation = svc.show(plan["study_series_id"])["operations"][0]
     assert operation["state"] == "dispatching" and svc.jobs.list(refresh=False) == ()
     monkeypatch.setattr(SubmissionService, "enqueue", enqueue)
     launches = capture_preparation(monkeypatch)
-    accepted = svc.apply(origin.execution_id, project["path"], plan_hash=plan["plan_hash"])
+    accepted = svc.apply(
+        origin.execution_id, project["path"], plan_hash=plan["plan_hash"], accept_code_change=True
+    )
     assert accepted["job_id"] == operation["job_id"]
     assert accepted["reconciled_pre_job_handoff"] and len(launches) == 1
-    repeated = svc.apply(origin.execution_id, project["path"], plan_hash=plan["plan_hash"])
+    repeated = svc.apply(
+        origin.execution_id, project["path"], plan_hash=plan["plan_hash"], accept_code_change=True
+    )
     assert repeated["job_id"] == accepted["job_id"] and not repeated["created"]
     assert len(launches) == 1
 
@@ -286,11 +282,21 @@ def test_missing_native_job_with_submission_evidence_never_replays(project, monk
 
     monkeypatch.setattr(SubmissionService, "enqueue", killed)
     with pytest.raises(SystemExit):
-        svc.apply(origin.execution_id, project["path"], plan_hash=plan["plan_hash"])
+        svc.apply(
+            origin.execution_id,
+            project["path"],
+            plan_hash=plan["plan_hash"],
+            accept_code_change=True,
+        )
     operation = svc.show(plan["study_series_id"])["operations"][0]
     (svc.jobs.store.root / "submissions" / operation["job_id"]).mkdir(parents=True)
     with pytest.raises(ValueError, match="uncertain replay"):
-        svc.apply(origin.execution_id, project["path"], plan_hash=plan["plan_hash"])
+        svc.apply(
+            origin.execution_id,
+            project["path"],
+            plan_hash=plan["plan_hash"],
+            accept_code_change=True,
+        )
     assert svc.jobs.list(refresh=False) == ()
 
 
@@ -310,7 +316,9 @@ def test_failed_delta_native_retry_keeps_successful_cells_and_attempt_cost(proje
     svc = service(project)
     capture_preparation(monkeypatch)
     plan = svc.preview(origin.execution_id, project["path"])
-    accepted = svc.apply(origin.execution_id, project["path"], plan_hash=plan["plan_hash"])
+    accepted = svc.apply(
+        origin.execution_id, project["path"], plan_hash=plan["plan_hash"], accept_code_change=True
+    )
     record = svc.jobs.get(accepted["job_id"], refresh=False)
     owned = project["root"] / ".lambdaforge/jobs" / record.job_id / "work"
     owned.mkdir(parents=True)
@@ -338,11 +346,19 @@ def test_failed_delta_native_retry_keeps_successful_cells_and_attempt_cost(proje
     )
     # A remote-prepared extension keeps its original Execution pin through native retry.
     failed = svc.jobs.get(record.job_id, refresh=False)
-    attestation = {"scientific_identity": first.scientific_fingerprint,
-                   "configuration_sha256": "a" * 64, "code_sha256": "b" * 64}
-    svc.jobs.store.write(failed.with_updates(metadata={
-        **failed.metadata, "prepared_extension_attestation": attestation,
-    }))
+    attestation = {
+        "scientific_identity": first.scientific_fingerprint,
+        "configuration_sha256": "a" * 64,
+        "code_sha256": "b" * 64,
+    }
+    svc.jobs.store.write(
+        failed.with_updates(
+            metadata={
+                **failed.metadata,
+                "prepared_extension_attestation": attestation,
+            }
+        )
+    )
     svc.refresh(accepted["study_series_id"])
     assert svc.show(accepted["study_series_id"])["operations"][0]["state"] == "failed"
     live = svc.overview(accepted["study_series_id"], include_live=True)

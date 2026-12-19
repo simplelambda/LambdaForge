@@ -6,7 +6,37 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypedDict
+
+
+class StudyExtensionPlan(TypedDict):
+    """Public preview fields; additive native evidence fields may also be present."""
+
+    study_extension_plan_version: int
+    study_series_id: str
+    origin_execution_id: str
+    target: str
+    plan_hash: str
+    comparison: dict[str, Any]
+    required_approvals: dict[str, bool]
+    code_compatibility: dict[str, Any]
+    budget: dict[str, Any]
+    apply_supported: bool
+
+
+class _StudyExtensionOutcome(TypedDict):
+    study_series_id: str
+    state: str
+    created: bool
+
+
+class StudyExtensionReceipt(_StudyExtensionOutcome, total=False):
+    """Native submission receipt. No-op receipts deliberately have no Job."""
+
+    request_id: str
+    revision: int
+    job_id: str
+    job: dict[str, Any]
 
 
 def compute_fingerprint(payload: Any) -> str:

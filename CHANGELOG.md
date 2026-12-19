@@ -12,6 +12,20 @@ metadata rather than invented release numbers.
 
 ### Added
 
+- Opt-in Job archival supports mounted and separate storage profiles, verified copy or
+  move, and archive-aware result inspection, artifact download, export and fixed Study extension.
+
+- Fixed Study extensions accept structured JSON sweep values and can reuse
+  terminal evidence published by a successful retry without an original Job result pointer.
+- Extension review ignores Git working-tree changes outside nested projects and preserves
+  separately analysed code cohorts from approved native retries.
+
+- Fixed Study extensions now expose typed Python and authenticated HTTP contracts,
+  separate code and operational approvals, and field-level compatibility diagnostics.
+  Terminal partial origins retain their successful Runs and leave old incomplete cells
+  unscheduled. Full portable collections reimport as one read-only series with exact
+  native Run, Attempt, metric, curve and artifact provenance.
+
 - Preview/apply reconciliation for orphaned GPU startup reservations. Workspace deletion now
   reconciles verified reservations before discarding ownership evidence; Study status explains
   who is blocking admission when the coordinator is running without active Runs.

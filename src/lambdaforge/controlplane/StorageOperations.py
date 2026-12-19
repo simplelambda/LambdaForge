@@ -286,7 +286,12 @@ class StorageOperations:
 
     @classmethod
     def delete_job(
-        cls, descriptor: Mapping[str, Any], job_id: str, *, apply: bool = False
+        cls,
+        descriptor: Mapping[str, Any],
+        job_id: str,
+        *,
+        apply: bool = False,
+        archive_digest: str | None = None,
     ) -> dict[str, Any]:
         """Preview or remove one exact LambdaForge-owned job workspace."""
         if not job_id.startswith("job-") or any(
@@ -306,12 +311,31 @@ class StorageOperations:
         target = (root / job_id).resolve(strict=False)
         if target.parent != root or target.name != job_id:
             raise RuntimeError("Job cleanup target escaped the configured job root.")
+        quarantine = None
+        if archive_digest is not None:
+            from lambdaforge.work.managed import CANONICAL_FINGERPRINT_ALGORITHM
+
+            algorithm, _, digest = archive_digest.partition(":")
+            if (
+                not apply
+                or algorithm != CANONICAL_FINGERPRINT_ALGORITHM
+                or re.fullmatch(r"[0-9a-f]{64}", digest) is None
+            ):
+                raise ValueError("Source release requires an exact verified archive digest.")
+            quarantine = root / f".archive-release-{job_id}-{digest}"
+            if quarantine.is_symlink() or quarantine.exists() and not quarantine.is_dir():
+                raise ValueError("Unsafe archive release directory.")
+            if quarantine.exists() and target.exists():
+                raise ValueError("Both original and releasing workspaces exist.")
         state_path = target / "state.json"
         if state_path.exists() or state_path.is_symlink():
             state = cls._read_json(state_path)
-            if state is None or state.get("job_id", job_id) != job_id or state.get("state") not in {
-                "succeeded", "failed", "cancelled", "timeout", "planned"
-            }:
+            if (
+                state is None
+                or state.get("job_id", job_id) != job_id
+                or state.get("state")
+                not in {"succeeded", "failed", "cancelled", "timeout", "planned"}
+            ):
                 raise ValueError("Provider state is active, unreadable or not owned by this Job.")
         usage = cls._usage(target)
         candidate = {
@@ -324,9 +348,11 @@ class StorageOperations:
         if usage["exists"]:
             gpu = _run_gpu_reconciliation(root, job_id=job_id)
             if gpu["busy"] or any(row["action"] == "retain" for row in gpu["reservations"]):
-                reasons = ", ".join(sorted({
-                    row["reason"] for row in gpu["reservations"] if row["action"] == "retain"
-                }))
+                reasons = ", ".join(
+                    sorted(
+                        {row["reason"] for row in gpu["reservations"] if row["action"] == "retain"}
+                    )
+                )
                 raise ValueError(
                     f"Cannot delete {job_id}: GPU admission ownership is unresolved "
                     f"({reasons or 'admission lock busy'}). The workspace is preserved; "
@@ -344,8 +370,10 @@ class StorageOperations:
                         try:
                             locks.enter_context(
                                 CrossProcessFileLock(
-                                    execution / ".controller.lock", shared=False,
-                                    timeout_seconds=0.05, poll_interval_seconds=0.01,
+                                    execution / ".controller.lock",
+                                    shared=False,
+                                    timeout_seconds=0.05,
+                                    poll_interval_seconds=0.01,
                                 )
                             )
                         except TimeoutError as error:
@@ -358,7 +386,25 @@ class StorageOperations:
                         f"GPU commitment ownership changed while deleting {job_id}; "
                         "the workspace is preserved. Review GPU reconciliation again."
                     )
-                shutil.rmtree(target)
+                if quarantine is not None:
+                    from lambdaforge.work.managed import canonical_fingerprint
+
+                    actual, _ = canonical_fingerprint(target)
+                    if actual != digest:
+                        raise ValueError(
+                            "Source changed after archive verification; release refused."
+                        )
+                    device = target.stat().st_dev
+                    if any(
+                        member.lstat().st_dev != device or member.is_mount()
+                        for member in target.rglob("*")
+                    ):
+                        raise ValueError("A mount boundary appeared in the source workspace.")
+                    os.rename(target, quarantine)
+                else:
+                    shutil.rmtree(target)
+        if quarantine is not None and quarantine.exists():
+            shutil.rmtree(quarantine)
         return {
             "candidates": [candidate] if usage["exists"] else [],
             "reclaimable_bytes": int(usage["bytes"]),
@@ -824,12 +870,14 @@ class StorageOperations:
                             item["reason"] = "failed-publication"
                         elif child.name in interrupted_prefixes:
                             item["reason"] = "interrupted-publication"
-                        elif not any(
+                        elif any(
                             child.name.startswith(f".{value}.tmp-") for value in orphan_names
                         ):
-                            reason = "unresolved-temporary-owner"
-                        else:
                             item["reason"] = "orphaned-temporary"
+                        elif child.name.startswith(("env-", "deps-")):
+                            item["reason"] = "abandoned-incomplete-prefix"
+                        else:
+                            reason = "unresolved-temporary-owner"
                 if category == "runtimes" and not cls._complete(category, child):
                     if any(child.name.startswith(f".{value}.tmp-") for value in orphan_names):
                         item["reason"] = "orphaned-temporary"
@@ -1954,6 +2002,7 @@ class StorageOperations:
                 descriptor,
                 str(references["job_id"]),
                 apply=values[3] == "true",
+                archive_digest=references.get("archive_digest"),
             )
         elif values[0] == "compact-job" and len(values) == 4:
             references = json.loads(values[2])

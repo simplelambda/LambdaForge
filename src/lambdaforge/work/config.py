@@ -18,12 +18,13 @@ from typing import Any, Union, get_args, get_origin, get_type_hints
 import yaml
 
 from lambdaforge.analysis.AnalysisProfile import AnalysisProfile
+from lambdaforge.analysis.MetricRegistry import MetricRegistry
 from lambdaforge.execution.ResourceRequest import ResourceRequest
 from lambdaforge.hpo.ActivationCondition import ActivationCondition
 from lambdaforge.hpo.AdaptiveSearch import SEARCH_POLICY_FIELDS, AdaptiveSearchPolicy
 from lambdaforge.hpo.ObjectiveUtility import ObjectiveUtility
 from lambdaforge.hpo.ParameterSpace import ParameterSpace
-from lambdaforge.analysis.MetricRegistry import MetricRegistry
+from lambdaforge.ImmutableJson import canonical_json_value
 from lambdaforge.ProjectContext import ProjectContext
 from lambdaforge.reproducibility.SeedProvider import SeedIdentity, SeedProvider
 from lambdaforge.work.dataset_inputs import DatasetLookup, dataset_reference, registered_dataset_id
@@ -38,6 +39,7 @@ from lambdaforge.work.models import immutable_mapping
 from lambdaforge.work.Work import Work
 
 FIXED_SWEEP_POINTS_VERSION = 1
+FIXED_SWEEP_STRUCTURED_POINTS = True
 
 _TOP_FIELDS = frozenset(
     {
@@ -499,7 +501,10 @@ class WorkConfig:
                                         f"Prepared artifact bindings file missing: {bindings_file}"
                                     )
                                 prepared_map = json.loads(bindings_file.read_text(encoding="utf-8"))
-                                if not isinstance(prepared_map, Mapping) or artifact_id not in prepared_map:
+                                if (
+                                    not isinstance(prepared_map, Mapping)
+                                    or artifact_id not in prepared_map
+                                ):
                                     raise KeyError(
                                         f"Prepared artifact binding missing for {artifact_id!r}."
                                     )
@@ -515,12 +520,9 @@ class WorkConfig:
                                     ),
                                     source_dir,
                                 )
-                                if (
-                                    ArtifactService(project_root / ".lambdaforge" / "artifacts").get(
-                                        artifact_id
-                                    )
-                                    is None
-                                ):
+                                artifact_root = project_root / ".lambdaforge" / "artifacts"
+                                service = ArtifactService(artifact_root)
+                                if service.get(artifact_id) is None:
                                     raise KeyError(f"Unknown artifact {artifact_id!r}.")
                         except Exception as error:
                             errors.append(
@@ -1318,10 +1320,11 @@ def _finite_sweep_space(space: Mapping[str, Any]) -> dict[str, Any]:
         choices = descriptor.get("values")
         if not isinstance(choices, Sequence) or isinstance(choices, str | bytes) or not choices:
             raise ValueError(f"sweep.space.{name}.values must be a non-empty list.")
+        choices = [canonical_json_value(choice) for choice in choices]
         keys = [json.dumps(choice, sort_keys=True, allow_nan=False) for choice in choices]
         if len(set(keys)) != len(keys):
             raise ValueError(f"sweep.space.{name}.values contains duplicate values.")
-        normalized[name] = descriptor
+        normalized[name] = {**descriptor, "values": choices}
     return normalized
 
 
@@ -1352,14 +1355,7 @@ def _explicit_sweep_variants(
     for index, raw in enumerate(authored, 1):
         if not isinstance(raw, Mapping) or not raw or set(raw) - set(geometry):
             raise ValueError(f"sweep.{mode}[{index}] has missing/unknown candidate dimensions.")
-        point = dict(raw)
-        if any(
-            not (value is None or isinstance(value, (str, bool, int, float)))
-            or isinstance(value, float)
-            and not math.isfinite(value)
-            for value in point.values()
-        ):
-            raise ValueError(f"sweep.{mode} candidate values must be finite JSON scalars.")
+        point = canonical_json_value(raw)
         key = json.dumps(point, sort_keys=True, separators=(",", ":"), allow_nan=False)
         if key in identities:
             raise ValueError(f"sweep.{mode} contains duplicate exact candidates.")

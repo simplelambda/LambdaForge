@@ -123,7 +123,7 @@ def test_export_delete_import_satisfies_product_and_reads_logs(
 def test_imported_views_are_lazy_local_and_read_only(
     package: tuple[Path, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from lambdaforge.tui.services import ConsoleServices
+    from lambdaforge.controlplane.JobService import JobService
     from lambdaforge.work.ImportedStudy import ImportedStudy
 
     source, execution = package
@@ -134,30 +134,25 @@ def test_imported_views_are_lazy_local_and_read_only(
         raise AssertionError("Root Studies must not load result envelopes or contact providers.")
 
     monkeypatch.setattr(ResultStore, "list", forbidden)
-    services = object.__new__(ConsoleServices)
-    services.results = store
-    services.jobs = SimpleNamespace(study=forbidden, study_run=forbidden, study_trial=forbidden)
-    values: dict[str, Any] = {}
-    services._include_imports(values)
-    row = values["work"]["items"][0]
+    monkeypatch.setattr(JobService, "study", forbidden)
+    row, = ImportedStudy.rows(store.root)
     selector = row["study_selector"]
     assert "primary_job_id" not in row  # Imports are evidence, never fabricated scheduler Jobs.
     assert row["imported"] is True and row["state"] == "succeeded"
     assert row["work_id"] == "import:" + execution.execution_id
     assert "runs" not in row and "candidates" not in row["study"]
     assert len(json.dumps(row)) < 2048
-    study = services.study(selector)
+    reader = ImportedStudy(store.root, selector)
+    study = reader.view("interactive")
     assert len(study["candidates"]) == 1
     assert "runs" not in study["candidates"][0]
-    trial = services.study_trial(selector, 1)
+    trial = reader.view("trial", trial=1)
     assert len(trial["runs"]) == 2
-    run = services.study_run(selector, trial["runs"][0]["key"])
+    run = reader.run(trial["runs"][0]["key"], tail=100, curve_points=100)
     assert run["state"] == "succeeded" and "log" in run
     assert run["paths"]["run_dir"].startswith(str(store.root))
-    assert services.study_analysis(selector)["source"]["execution_id"] == execution.execution_id
+    assert reader.analysis()["source"]["execution_id"] == execution.execution_id
     assert ImportedStudy.rows(store.root) == [row]
-    services._include_imports(values)
-    assert values["work"]["items"] == [row]
 
 
 def test_import_index_does_not_present_ordinary_works_as_studies(

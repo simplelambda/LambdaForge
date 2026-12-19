@@ -3,6 +3,7 @@
 from lambdaforge.LazyExports import LazyExports
 
 _DOCTOR_NAMES = ("Doctor", "DoctorCheck", "DoctorReport")
+_ARCHIVE_NAMES = ("ArchivePlan", "ArchiveStatus")
 _JOB_NAMES = ("JobGroup", "JobHandle", "JobRecord", "JobState")
 _PYTHON_RUNTIME_NAMES = (
     "NoCompatiblePythonRuntimeError",
@@ -17,6 +18,7 @@ _NATIVE_ENVIRONMENT_NAMES = (
     "NativeEnvironmentSpecification",
 )
 _NAMES = (
+    "ArchivePolicy",
     "ClusterAuthentication",
     "ClusterBootstrapResult",
     "ClusterCatalog",
@@ -83,6 +85,7 @@ _TLS_NAMES = ("TlsTrust", "TlsTrustResolver")
 LazyExports.install(
     __name__,
     {
+        **{name: ("lambdaforge.controlplane.JobArchiveService", name) for name in _ARCHIVE_NAMES},
         **{name: ("lambdaforge.controlplane.Doctor", name) for name in _DOCTOR_NAMES},
         **{name: ("lambdaforge.controlplane.jobs", name) for name in _JOB_NAMES},
         **{
@@ -107,6 +110,7 @@ LazyExports.install(
 )
 
 __all__ = [
+    *_ARCHIVE_NAMES,
     *_DOCTOR_NAMES,
     *_JOB_NAMES,
     "MicromambaArtifactStore",

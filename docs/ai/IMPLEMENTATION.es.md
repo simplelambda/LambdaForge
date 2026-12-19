@@ -3,6 +3,36 @@
 [Registro detallado y matriz de requisitos](IMPLEMENTATION.md) ·
 [Guía de uso](../MANUAL.es.md#guide-integration).
 
+## Archivado de Jobs
+
+La política opcional `storage.archive` admite montajes y perfiles de almacenamiento
+separados. La transferencia verifica la huella canónica versionada del árbol completo,
+incluidos los directorios vacíos. El recibo persistido permite consultar la ubicación y
+reanudar la liberación tras una interrupción. CLI y la API Python del proyecto comparten la
+operación. Las consultas HTTP y de agentes dejan el disparo automático a la observación
+desde la CLI y el monitor nativo.
+
+Las pruebas desechables cubren previsualización, copia, movimiento, conflictos de destino,
+cambios concurrentes del origen, interrupción y Jobs sin política. Los proveedores de loopback
+cubren lectura de Work y Study, descarga, exportación e importación portables, y conservación
+del plan de extensión tras el movimiento. La aceptación en SSH, SLURM y volúmenes de
+producción sigue pendiente. El alcance actual es `job_complete` para espacios autocontenidos.
+Quedan fuera Fleet, la retirada de archivos remotos y la validación en otro host sin runtime
+nativo compatible e inputs exactos. Consulta la [guía de archivado](../MANUAL.es.md#guide-job-archive).
+
+Pasaron 110 regresiones dirigidas. Tras incorporar la huella del árbol completo, pasaron las 10
+pruebas de archivado y las comprobaciones dirigidas de transferencia. También pasaron Ruff, mypy
+en 25 módulos, la compilación del wheel y el sdist, y la prueba de humo del wheel.
+
+## Extensión controlada e importación de Studies — 2026-12-09
+
+CLI, Python y HTTP comparten el planificador nativo y separan la revisión del plan de
+las aprobaciones de código y operación. Un origen terminal parcial conserva la evidencia
+correcta sin relanzar celdas antiguas. La colección portable se importa como índice de
+solo lectura sobre paquetes nativos verificados. Quedan fuera las extensiones de orígenes
+activos/desconocidos, la adopción ejecutable de importaciones y la integración del cliente
+SimpleAIStudio; no se han usado clusters reales.
+
 ## Preparación alpha
 
 La versión de desarrollo usa rutas directas configuradas para artefactos, valida la publicación
@@ -1095,6 +1125,11 @@ comparación dispersa/condicional, series acumuladas nativas y dispatch con pref
 fuera del checkout pasan include → delta disperso exacto, schema y ambas guías empaquetadas.
 Instalación solo en target temporal propio; el smoke no ejecuta ciencia.
 
+Seguimiento del 2026-12-09: la revisión Git se acota al proyecto anidado, incluso si un
+diff hermano excede el presupuesto. Fixtures locales verifican retries con código aprobado,
+rechazo de aprobaciones de otro Job y conservación de la cohorte al importar la serie.
+No se ha probado este seguimiento contra Jobs reales.
+
 ## Corrección de orden original en ampliaciones fijas — 2026-10-16
 
 Inspección de lectura de V6a WISDOM `job-20261011132247-5c2dec2e`: las claves JSON ordenadas
@@ -1996,3 +2031,57 @@ backend. Ruff lint/formato en tres ficheros; mypy en dos interfaces fuente. Sin 
 ni subir versión. Jobs inmutables ya ejecutándose no se parchean en caliente: la corrección requiere
 un próximo runtime desplegado explícitamente. Reducir el arranque SASA corresponde al consumidor;
 no se afirma optimización WISDOM ni despliegue del cambio sobre el Job actual.
+
+## Continuidad en Studio y retirada local, 18 de diciembre de 2026
+
+La compilación de Studio usa 0.19.0+studio.1 a partir de una copia temporal del árbol
+local, con los cambios pendientes de archivo, transferencias, recuperación y extensión.
+La versión publicada sigue en 0.19.0. Studio registra y comprueba la huella de la rueda.
+Hay pruebas nativas para los espacios de KnowledgeService, revisiones, propuestas
+firmadas, índice vectorial derivado y retirada local.
+
+Pasaron 115 pruebas de Forge. Los dos módulos opcionales de protocolo omitidos
+pasaron por separado con el SDK 2.3 (8 pruebas). Queda sin verificar la prueba optativa
+de Codex. Pasaron Ruff, mypy, la construcción de wheel y sdist y la comprobación de
+la rueda extraída. En Studio pasaron 74 pruebas y 27 subpruebas, más dos pruebas MCP
+por separado. Su docs/continuity.md registra capturas nativas, migración y compatibilidad.
+No se instalaron dependencias ni se modificaron clústeres reales.
+
+La aceptación sigue parcial. El vocabulario vectorial local es bilingüe y limitado.
+Hay referencias sin resolución y StudySeries conserva sus restricciones de retirada.
+Falta comprobar el traspaso autenticado y los archivos con autorización en un proyecto
+desechable con varios clústeres.
+
+### 19 de diciembre de 2026 · Aceptación local de Studio
+
+La rueda final 0.19.0+studio.3 sustituye a la compilación local anterior. Su SHA-256 es
+c4edf0142b94c4ad9ca06a602e70b006dd4a16aa5e70774202bc4bad0db9a845.
+De los 394 archivos Python comparados con el árbol solo cambia la versión local.
+La publicación base se mantiene en 0.19.0. Véase docs/continuity.md de Studio.
+
+Las referencias a series y revisiones exactas se comprueban con el diario nativo.
+Un índice importado permite confirmar el registro de la serie. Las referencias de Job
+distinguen la ubicación original y la registrada. Una copia verificada con liberación
+de origen pendiente sigue siendo un traslado incompleto. La regresión reproduce
+la interrupción y comprueba ambos estados.
+
+La instalación limpia en Python 3.14 descubrió la pérdida de anotaciones en la validación
+aislada de MCP. El adaptador publica los tipos resueltos de la operación. Pasaron pip
+check, la prueba de instalación y 24 casos de HTTP, MCP, aislamiento y memoria fuera del
+repositorio. El cliente stdio comprobó el parámetro config y validó el Work temporal.
+También pasaron 45 pruebas focalizadas del árbol. Las dos selecciones se solapan.
+
+Ejecuta `PYTHONPATH=src python tests/agents/benchmark_memory.py --extra-notes 1000`.
+Con `--snapshot RUTA` se puede evaluar un modelo local ya disponible. En ocho consultas
+bilingües sintéticas, el primer resultado fue el esperado en 4/8 casos con el codificador
+integrado (0,044 s) y 7/8 con Qwen3-Embedding-0.6B en CPU (4,909 s sin cargar el modelo,
+256 tokens, normalizado, revisión 97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3). Con
+1008 notas, la búsqueda híbrida tardó 1,375 s en frío y 0,124 s con caché. La muestra
+es pequeña y Forge no distribuye ni descarga los pesos.
+
+El host Linux se reinició entre proveedores simulados con el SDK oficial. En la prueba
+sin red de adaptadores reales, Claude enumeró las herramientas y recargó la sesión.
+Codex y Antigravity pidieron autenticación. El traslado utilizó dos perfiles locales
+desechables. Siguen sin verificarse las sesiones con cuentas reales, la investigación
+prolongada y los equipos independientes. Solo un recibo nativo suficiente puede
+resolver una operación de resultado desconocido.

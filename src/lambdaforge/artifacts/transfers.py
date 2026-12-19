@@ -17,6 +17,7 @@ Guarantees:
 from __future__ import annotations
 
 import gzip
+import inspect
 import json
 import queue
 import stat
@@ -39,6 +40,12 @@ from lambdaforge.artifacts.service import (
 from lambdaforge.controlplane.LocalTransport import LocalTransport
 from lambdaforge.controlplane.SecretRedactor import SecretRedactor
 from lambdaforge.controlplane.Transport import Transport
+from lambdaforge.work.managed import (
+    CANONICAL_FINGERPRINT_ALGORITHM,
+    _canonical_entries,
+    _canonical_relative_path,
+    canonical_fingerprint,
+)
 
 if TYPE_CHECKING:
     from lambdaforge.controlplane.ClusterProfile import ClusterProfile
@@ -201,6 +208,24 @@ def _canonical_hash(p: Path) -> str:
     return f"sha256:{h.hexdigest()}"
 """
 
+_WORK_TREE_HASH_SCRIPT = (
+    "import hashlib, unicodedata\nfrom stat import S_ISDIR, S_ISREG\n"
+    + inspect.getsource(_canonical_relative_path)
+    + "\n"
+    + inspect.getsource(_canonical_entries)
+    + "\n"
+    + inspect.getsource(canonical_fingerprint)
+    + f"\nWORK_TREE_HASH = {CANONICAL_FINGERPRINT_ALGORITHM!r}\n"
+    + """
+def work_tree_hash(path):
+    validate_path(path)
+    if not path.is_dir():
+        raise ValueError(f"Unsafe Job archive directory: {path}")
+    return WORK_TREE_HASH + ":" + canonical_fingerprint(path)[0]
+"""
+)
+
+
 _REMOTE_HASH_SCRIPT = (
     _PATH_SAFETY_SCRIPT
     + _CANONICAL_HASH_SCRIPT
@@ -235,6 +260,7 @@ with gzip.GzipFile(fileobj=sys.stdout.buffer, mode="wb", mtime=0) as gz:
 _REMOTE_UNPACK_SCRIPT = (
     _PATH_SAFETY_SCRIPT
     + _CANONICAL_HASH_SCRIPT
+    + _WORK_TREE_HASH_SCRIPT
     + _STREAM_COMMIT_SCRIPT
     + r"""
 import errno, gzip, shutil, sys, tarfile, tempfile, time
@@ -413,7 +439,10 @@ try:
     if members_seen == 0:
         staging.mkdir()
 
-    actual = _canonical_hash(staging)
+    hash_content = (
+        work_tree_hash if expected_hash.startswith(WORK_TREE_HASH + ":") else _canonical_hash
+    )
+    actual = hash_content(staging)
     if actual != expected_hash:
         raise ValueError(f"Integrity mismatch: expected={expected_hash}, actual={actual}")
 
@@ -421,7 +450,7 @@ try:
         validate_path(dst)
         validate_path(staging)
         if dst.exists():
-            existing_hash = _canonical_hash(dst)
+            existing_hash = hash_content(dst)
             if existing_hash != expected_hash:
                 raise ValueError(
                     f"Immutable publication conflict: destination {dst} exists with "
@@ -656,6 +685,21 @@ class ProviderEndpointTransport:
                 f"Endpoint {self.endpoint_name!r} returned malformed digest {digest!r}."
             )
         return digest
+
+    def owned_tree_fingerprint(self, path: str) -> str:
+        """Hash a self-contained Job directory with the native tree format."""
+        norm = self.normalize_path(path)
+        result = self.transport.run(
+            self._command(
+                _PATH_SAFETY_SCRIPT + _WORK_TREE_HASH_SCRIPT
+                + "\nimport sys\nprint(work_tree_hash(Path(sys.argv[1])))\n",
+                norm,
+            ),
+            timeout=3600,
+        )
+        if result.returncode:
+            raise ArtifactIntegrityError(SecretRedactor.redact(result.stderr[-2000:]))
+        return result.stdout.strip()
 
     def iter_pack_chunks(
         self,
@@ -1191,6 +1235,60 @@ class TransferService:
             f"No verified direct push/pull route from {origin.name!r} to {target.name!r}. "
             + " ".join(diagnostics),
         )
+
+    def owned_tree_fingerprint(self, endpoint: str, path: str) -> str:
+        transport = self._transport_for(endpoint)
+        if not isinstance(transport, ProviderEndpointTransport):
+            raise TypeError("Job archives require a native provider endpoint.")
+        return transport.owned_tree_fingerprint(path)
+
+    def copy_owned_path(
+        self,
+        *,
+        source_endpoint: str,
+        source_path: str,
+        destination_endpoint: str,
+        destination_path: str,
+        expected_hash: str,
+        allow_relay: bool = False,
+    ) -> None:
+        """Publish verified bytes for an owner that maintains its own placement index."""
+        source = self._transport_for(source_endpoint)
+        destination = self._transport_for(destination_endpoint)
+        source_path = source.normalize_path(source_path)
+        destination_path = destination.normalize_path(destination_path)
+        if destination.exists(destination_path):
+            if self.owned_tree_fingerprint(destination_endpoint, destination_path) != expected_hash:
+                raise ArtifactIntegrityError("Archive destination contains conflicting content.")
+            return
+        if source_endpoint == destination_endpoint or source.is_local and destination.is_local:
+            if not isinstance(source, ProviderEndpointTransport):
+                raise TypeError("Same-host archive requires a provider endpoint.")
+            # Keep both ends of the binary stream on the storage host.
+            pack = source._command(_REMOTE_PACK_SCRIPT, source_path)
+            unpack = source._command(_REMOTE_UNPACK_SCRIPT, destination_path, expected_hash)
+            result = source.transport.run(
+                source._command(_SITE_COPY_SCRIPT, json.dumps([pack, unpack])), timeout=3600
+            )
+            if result.returncode:
+                raise ArtifactIntegrityError(SecretRedactor.redact(result.stderr[-2000:]))
+        else:
+            route, _ = self._select_route(
+                source,
+                destination,
+                source_path=source_path,
+                destination_path=destination_path,
+                allow_relay=allow_relay,
+            )
+            source.transfer_to(
+                source_path,
+                destination,
+                destination_path,
+                expected_hash=expected_hash,
+                route=route,
+            )
+        if self.owned_tree_fingerprint(destination_endpoint, destination_path) != expected_hash:
+            raise ArtifactIntegrityError("Archive failed post-publication verification.")
 
     def plan(
         self,

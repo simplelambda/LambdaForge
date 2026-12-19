@@ -138,6 +138,15 @@ class SubmissionService:
                     source,
                     dataset_lookup=dataset_ids.__getitem__ if dataset_ids else None,
                 )
+        if (
+            metadata
+            and metadata.get("pinned_scientific_identity")
+            and metadata["pinned_scientific_identity"] != descriptor.scientific_identity
+        ):
+            raise ValueError(
+                "Consumer code changed since original extension review; "
+                "retry with --accept-code-change to proceed."
+            )
         handle = self.jobs.reserve(
             cluster=cluster,
             resources=request_resources,

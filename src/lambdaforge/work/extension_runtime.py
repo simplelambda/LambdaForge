@@ -42,7 +42,8 @@ def runtime_contract(environment: dict[str, Any]) -> dict[str, Any]:
 
 
 def inspect_retained_runtime(
-    prefix: str, environment_id: str, contracts: list[dict[str, Any]], require_sparse: bool = False
+    prefix: str, environment_id: str, contracts: list[dict[str, Any]], require_sparse: bool = False,
+    require_structured: bool = False,
 ) -> dict[str, Any]:
     """Run with the retained Python, without Torch imports or CUDA device initialization."""
     import hashlib
@@ -85,6 +86,7 @@ def inspect_retained_runtime(
             actual = None
         if actual != required:
             raise ValueError(f"Retained dependency {name!r} changed; extension was not started.")
+    require_sparse = require_sparse or require_structured
     if require_sparse:
         from lambdaforge.work import config
 
@@ -94,6 +96,8 @@ def inspect_retained_runtime(
                 "No extension was submitted; this immutable environment cannot execute "
                 "the reviewed conditional delta. Do not edit it in place or rerun the full Study."
             )
+        if require_structured and not getattr(config, "FIXED_SWEEP_STRUCTURED_POINTS", False):
+            raise ValueError("Retained LambdaForge runtime lacks structured sparse sweep support.")
     return {
         "prefix": prefix,
         "python": str(root / "bin/python"),
@@ -101,13 +105,26 @@ def inspect_retained_runtime(
         "marker_sha256": hashlib.sha256(raw).hexdigest(),
         "contract": expected,
         **({"sparse_sweeps": True} if require_sparse else {}),
+        **({"structured_sweep_points": True} if require_structured else {}),
     }
 
 
 def check_worker_runtime(expected: dict[str, Any]) -> None:
     """Check actual granted GPU hardware inside the native site/scheduler launcher."""
+    from importlib import import_module
+
     from lambdaforge.EnvironmentManifest import EnvironmentManifest
 
+    # EnvironmentManifest deliberately does not import Torch. When the original Run
+    # recorded live Torch evidence, collect it here, inside the already granted worker.
+    torch = expected["torch"]
+    if (
+        expected["device_types"]
+        or torch.get("cuda_version") is not None
+        or torch.get("cudnn_version") is not None
+        or torch.get("version") != expected["packages"].get("torch")
+    ):
+        import_module("torch")
     actual = runtime_contract(EnvironmentManifest.capture().to_dict())
     if actual != expected:
         raise ValueError(

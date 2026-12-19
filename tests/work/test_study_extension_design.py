@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from lambdaforge import Work
 from lambdaforge.work import WorkConfig
 from lambdaforge.work.extension_design import candidate_id, compare_fixed_designs
 
@@ -65,6 +66,46 @@ def test_one_dimension_multidimensional_rectangle_has_no_old_cells(tmp_path):
     value = compare_fixed_designs(old, new).to_dict()
     assert value["counts"] == {"reused": 20, "new": 10, "total": 30}
     assert {cell["parameters"]["choice"] for cell in value["new_cells"]} == {2}
+
+
+class StructuredExtensionWork(Work):
+    def run(self, representation: dict, domains: list) -> dict:
+        return {"score": 1.0}
+
+
+@pytest.mark.parametrize("sparse", [False, True])
+def test_structured_fixed_sweep_extends_two_by_two_to_three_by_two(tmp_path, sparse):
+    first = {"levels": [1, 2], "variant": "a"}
+    second = {"levels": [2, 1], "variant": "b"}
+    third = {"variant": "c", "levels": [2, 3]}
+    domains = [[{"channel": "x"}], [{"channel": "y"}]]
+    base = config(
+        tmp_path, [], seeds=(11, 23), run=f"{__name__}.StructuredExtensionWork",
+        sweep={"space": {"representation": [first, second], "domains": domains}},
+    )
+    reordered = {"variant": "a", "levels": [1, 2]}
+    space = {"domains": domains[::-1], "representation": [third, second, reordered]}
+    sweep = {"space": space}
+    if sparse:
+        sweep["candidates"] = [
+            {"representation": r, "domains": d}
+            for r in space["representation"] for d in domains
+        ]
+    proposed = WorkConfig.from_mapping({**base.raw, "sweep": sweep}, source=base.source)
+    comparison = compare_fixed_designs(base, proposed).to_dict()
+    assert comparison["counts"] == {"reused": 8, "new": 4, "total": 12}
+    assert all(c["parameters"]["representation"] == third for c in comparison["new_cells"])
+    assert not {c["cell_id"] for c in comparison["new_cells"]} & {
+        c["cell_id"] for c in comparison["reused_cells"]
+    }
+    assert candidate_id({"r": first}) == candidate_id({"r": reordered})
+    assert candidate_id({"r": first}) != candidate_id({"r": {"variant": "a", "levels": [2, 1]}})
+
+
+@pytest.mark.parametrize("value", [{1: "not a JSON key"}, [float("nan")], [object()]])
+def test_structured_candidate_rejects_noncanonical_values(value):
+    with pytest.raises(ValueError, match="Canonical JSON"):
+        candidate_id({"value": value})
 
 
 def test_reorder_only_is_noop(tmp_path):

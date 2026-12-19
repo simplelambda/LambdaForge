@@ -242,8 +242,20 @@ class ResultStore:
         """Verify/register a portable Study without executing or modifying original evidence."""
         from lambdaforge.products.registry import ProductRegistry
         from lambdaforge.work.StudyImport import StudyImport
+        from lambdaforge.work.StudySeriesImport import import_series
 
+        if type(apply) is not bool:
+            raise TypeError("Study import apply must be an explicit boolean.")
+        root = Path(source).expanduser().absolute()
+        if (root / "collection.json").exists() or (root / "collection.json").is_symlink():
+            return import_series(root, self.root, ProductRegistry(product_root), apply=apply)
         return StudyImport.inspect(source, self.root, ProductRegistry(product_root), apply=apply)
+
+    def imported_series(self, series_id: str) -> dict[str, Any]:
+        """Read a unified imported Series index; children remain native Execution packages."""
+        from lambdaforge.work.StudySeriesImport import read_imported_series
+
+        return read_imported_series(self.root, series_id)
 
     def _evidence_dir(self, manifest: Path) -> Path:
         root = self._execution_dir(manifest)

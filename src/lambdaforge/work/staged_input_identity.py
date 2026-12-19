@@ -204,7 +204,22 @@ def _later_attempt_bindings(
         )
 
 
-def original_file_bindings(execution: Path) -> dict[str, dict[str, Any]]:
+def archived_configuration_source(source: Path, execution: Path, origin: Path) -> Path:
+    """Resolve the same staged input namespace below the verified archive workspace."""
+    work = origin.parents[3]
+    if (
+        work.name != "work"
+        or origin.parent.parent != work / ".lambdaforge" / "runs"
+        or ".." in source.parts
+        or not source.is_relative_to(work)
+    ):
+        raise ValueError("Archived input source is outside the original Job work directory.")
+    return execution.parents[3] / source.relative_to(work)
+
+
+def original_file_bindings(
+    execution: Path, *, original_path: Path | None = None,
+) -> dict[str, dict[str, Any]]:
     """Read original role/config/bundle/Attempt bindings and verify bounded source bytes.
 
     No prefix guessing or basename matching across roles. Unstaged executions return no
@@ -213,7 +228,11 @@ def original_file_bindings(execution: Path) -> dict[str, dict[str, Any]]:
     from lambdaforge.work.recovery import read_owned_json
 
     manifest = read_owned_json(execution / "execution.json")
-    source = Path(str(manifest.get("source", "")))
+    recorded_source = Path(str(manifest.get("source", "")))
+    source = recorded_source
+    original_execution = original_path or execution
+    if original_path is not None:
+        source = archived_configuration_source(recorded_source, execution, original_path)
     bundle_path = source.parent / "manifest.json"
     if not bundle_path.exists():
         return {}
@@ -237,7 +256,7 @@ def original_file_bindings(execution: Path) -> dict[str, dict[str, Any]]:
             result.get("execution_id") != execution.name
             or result.get("run_id") != run.name
             or result.get("attempt_id") != attempt.name
-            or result.get("run_dir") != str(attempt)
+            or result.get("run_dir") != str(original_execution / attempt.relative_to(execution))
             or result.get("attempt_number") != int(attempt.name.removeprefix("attempt-"))
         ):
             raise ValueError(f"Foreign/corrupt Attempt ownership in input bindings: {attempt}.")
@@ -302,7 +321,7 @@ def original_file_bindings(execution: Path) -> dict[str, dict[str, Any]]:
                 if original.is_dir():
                     continue  # Directory relative member names remain scientific content.
                 raise ValueError(f"Original bounded input for role {role!r} is missing.")
-            if input_record.get("path") != str(original):
+            if input_record.get("path") != str(recorded_source.parent / str(logical_source)):
                 raise ValueError(f"Original bounded input role {role!r} has mismatched ownership.")
             raw, legacy, size = file_digests(original, original.name)
             if (
@@ -324,6 +343,8 @@ def original_file_bindings(execution: Path) -> dict[str, dict[str, Any]]:
         if definition in bindings and bindings[definition] != bound:
             raise ValueError("Conflicting authoritative origin bindings for one Work definition.")
         bindings[definition] = bound
+    if later and original_path is not None:
+        raise ValueError("Archived recovery attempts require their original staging owners.")
     for later_result in later:
         origin = origins.get(str(later_result["run_id"]))
         try:

@@ -7,10 +7,26 @@ from typing import Any
 
 from lambdaforge.controlplane.ClusterCatalog import ClusterCatalog
 from lambdaforge.controlplane.StudyExtensionService import StudyExtensionService
+from lambdaforge.diagnostics import ErrorCategory, LambdaForgeError, diagnostic
+from lambdaforge.work.extension_design import StudyExtensionConflict
 
 
 def run_study_extension_command(arguments: Any) -> int:
     """Do not emulate an unsupported apply through retry, rerun or CLI subprocesses."""
+    try:
+        return _dispatch(arguments)
+    except StudyExtensionConflict as error:
+        raise LambdaForgeError(diagnostic(
+            ErrorCategory.VALIDATION,
+            "Study extension is incompatible or awaiting approval.",
+            str(error),
+            reason="The proposed revision did not satisfy the native extension contract.",
+            context={"conflicts": error.conflicts},
+            operation="studies extend",
+        )) from error
+
+
+def _dispatch(arguments: Any) -> int:
     if arguments.study_command == "extend" and arguments.apply and not arguments.plan_hash:
         raise ValueError(
             "Study extension apply requires --plan-hash from a reviewed --dry-run preview."
@@ -25,6 +41,8 @@ def run_study_extension_command(arguments: Any) -> int:
                 target=arguments.on,
                 plan_hash=arguments.plan_hash,
                 code_policy=arguments.code_policy,
+                accept_code_change=arguments.accept_code_change,
+                accept_operational_changes=arguments.accept_operational_changes,
             )
             print(
                 json.dumps(value, indent=2)
@@ -41,18 +59,25 @@ def run_study_extension_command(arguments: Any) -> int:
         )
         counts = value["comparison"]["counts"]
         budget = value["budget"]
+        approvals = [
+            "--" + name.replace("_", "-")
+            for name, needed in value["required_approvals"].items()
+            if needed and counts["new"]
+        ]
         human = (
             "Study extension preview · no computation or state change\n"
             f"Origin: {value['origin_execution_id']}\n"
             f"Target: {value['target']}\n"
             f"Preserve {counts['reused']} completed Runs · "
             f"new {counts['new']} · full design {counts['total']}\n"
+            f"Incomplete origin cells (not resubmitted): {counts.get('incomplete', 0)}\n"
             f"Historical Attempts: {budget['historical_attempts']} · "
             f"elapsed {budget['historical_elapsed_seconds']:.1f}s\n"
             f"Code proof: {value['code_compatibility']['kind']}\n"
             + (value["code_compatibility"].get("warning", "") + "\n")
             +
             f"Plan: {value['plan_hash']}\n"
+            f"Additional approvals: {', '.join(approvals) or 'none'}\n"
             "Exploratory post-hoc evidence; no automatic promotion.\n"
             "No work has started. Review the plan and use "
             "--apply --plan-hash HASH to submit the delta."
@@ -93,13 +118,23 @@ def run_study_extension_command(arguments: Any) -> int:
             or "No Study series operations."
         )
     else:
-        value = service.overview(arguments.series)
-        human = (
-            f"Study series: {value['study_series_id']}\n"
-            f"Revisions: {len(value['revisions'])} · state {value['state']}\n"
-            f"Completed {value['counts']['completed']}/{value['counts']['required']} · "
-            f"pending {value['counts']['pending']}\n"
-            "Every Run retains its physical Execution/Attempt provenance."
-        )
+        try:
+            value = service.overview(arguments.series, include_live=True)
+        except FileNotFoundError:
+            value = service.results.imported_series(arguments.series)
+        counts = value["counts"]
+        if value.get("imported"):
+            human = (
+                f"Imported Study series: {value['study_series_id']} · state {value['status']}\n"
+                f"Completed {counts['completed']}/{counts['required']} · read only"
+            )
+        else:
+            human = (
+                f"Study series: {value['study_series_id']}\n"
+                f"Revisions: {len(value['revisions'])} · state {value['state']}\n"
+                f"Completed {counts['completed']}/{counts['required']} verified · "
+                f"{counts.get('observed_completed', counts['completed'])} observed\n"
+                "Every Run retains its physical Execution/Attempt provenance."
+            )
     print(json.dumps(value, indent=2, allow_nan=False) if arguments.json else human)
     return 0

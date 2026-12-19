@@ -30,7 +30,7 @@ weights, secrets or full outputs into memory.
 
 ## Validation
 
-Deliver note IDs/revisions, exact evidence links and unresolved questions. Semantic retrieval,
-external vault binding and memory import are not available just because requested; discover
-actual installed capabilities.
+Deliver note IDs/revisions, exact evidence links and unresolved questions. Discover available retrieval modes and the granted space.
+The local bilingual concept encoder covers a small research vocabulary. Verify each retrieved
+revision and its evidence. Follow the separate-space procedure for agent memory.
 

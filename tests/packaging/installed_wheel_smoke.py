@@ -128,6 +128,10 @@ def main() -> None:
         if requirement.marker is None or requirement.marker.evaluate({"extra": ""})
     }
     assert not heavy_core & {"torch", "lightning", "torchmetrics", "textual", "textual-plot"}
+    from lambdaforge.api import ArchivePlan, ArchivePolicy, ArchiveStatus, LambdaForgeAPI
+
+    assert ArchivePolicy("/mnt/storage/{job_id}").mode == "copy"
+    assert ArchivePlan and ArchiveStatus and callable(LambdaForgeAPI.archive_status)
     assert Work.__module__ == "lambdaforge.work.Work"
     assert "mcp" not in sys.modules
     from lambdaforge.agents import AgentServices, IntegrationService
@@ -251,6 +255,8 @@ def main() -> None:
 
     assert callable(LambdaForgeAPI.plan_transfer)
     assert callable(LambdaForgeAPI.execute_transfer)
+    assert callable(LambdaForgeAPI.extend_study)
+    assert callable(LambdaForgeAPI.get_study_series)
     smoke_inventory()
     print(lambdaforge.__version__)
 

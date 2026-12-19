@@ -117,6 +117,7 @@ class StudySeriesStore:
         request_id: str,
         expected_revision: int = 0,
         verify_remote: Callable[[], None] | None = None,
+        approvals: Mapping[str, bool] | None = None,
     ) -> dict[str, Any]:
         """Internally reserve one revision, never enqueue or invent native ownership.
 
@@ -170,7 +171,8 @@ class StudySeriesStore:
                 manifest = plan["origin_manifest"]
             else:
                 manifest = validate_execution(execution)
-            if manifest.get("job_id") != plan.get("origin_job_id"):
+            owner_job = plan.get("origin_execution_job_id", plan.get("origin_job_id"))
+            if manifest.get("job_id") != owner_job:
                 raise ValueError("Origin Job ownership differs from its reviewed plan.")
             expected_series = (
                 "series-"
@@ -257,6 +259,7 @@ class StudySeriesStore:
                         "number": 0,
                         "execution_id": plan["origin_execution_id"],
                         "job_id": plan.get("origin_job_id"),
+                        "execution_owner_job_id": owner_job,
                         "manifest_sha256": plan["origin_manifest_sha256"],
                         "runtime_fingerprint": plan["runtime_compatibility"]["fingerprint"],
                         "target": plan["target"],
@@ -288,6 +291,7 @@ class StudySeriesStore:
                     "proposed_yaml": plan["proposed_yaml"],
                     "proposed_yaml_sha256": plan["proposed_yaml_sha256"],
                     "code_compatibility": plain(plan["code_compatibility"]),
+                    "approvals": plain(approvals or {}),
                     "runtime_compatibility": plain(plan["runtime_compatibility"]),
                     "analysis_semantics": plain(plan.get("delta_analysis_semantics", {})),
                     "budget": plain(plan["budget"]),
@@ -463,8 +467,9 @@ class StudySeriesStore:
                 continue
             value = self.read(directory.name)
             for row in (*value["revisions"], *value["operations"]):
-                if row.get("job_id"):
-                    refs.setdefault(str(row["job_id"]), []).append(directory.name)
+                for key in ("job_id", "execution_owner_job_id"):
+                    if row.get(key):
+                        refs.setdefault(str(row[key]), []).append(directory.name)
                 for job_id in row.get("recovery_jobs", []):
                     refs.setdefault(job_id, []).append(directory.name)
         return {key: tuple(sorted(set(values))) for key, values in refs.items()}

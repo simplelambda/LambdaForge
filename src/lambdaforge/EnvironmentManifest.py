@@ -88,7 +88,9 @@ class EnvironmentManifest:
                 key: os.environ[key] for key in ("CUDA_VISIBLE_DEVICES",) if key in os.environ
             },
             plugins=plugin_snapshot,
-            native_libraries=native_library_report(verify=POLICY_VARIABLE in os.environ),
+            native_libraries=native_library_report(
+                verify=POLICY_VARIABLE in os.environ, require_loaded=False
+            ),
             external_tools=tuple(
                 dict(value)
                 for value in sorted(

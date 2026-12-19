@@ -118,6 +118,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--apply", action="store_true", help="Submit only new cells of a reviewed supported plan."
     )
     extension.add_argument("--plan-hash", help="Exact reviewed preview hash required with --apply.")
+    extension.add_argument("--accept-code-change", action="store_true")
+    extension.add_argument("--accept-operational-changes", action="store_true")
     extension.add_argument(
         "--code-policy",
         choices=("revisioned", "strict"),
@@ -537,6 +539,20 @@ def build_parser() -> argparse.ArgumentParser:
     export = cluster_commands.add_parser("export")
     export.add_argument("name")
     export.add_argument("--output", type=Path)
+    archive_policy = cluster_commands.add_parser(
+        "archive", help="Inspect or configure Job archival."
+    )
+    archive_policy.add_argument("name")
+    policy_action = archive_policy.add_mutually_exclusive_group()
+    policy_action.add_argument("--path", help="Absolute destination template ending in {job_id}.")
+    policy_action.add_argument("--disable", action="store_true")
+    archive_policy.add_argument("--destination-cluster")
+    archive_policy.add_argument("--mode", choices=("copy", "move"))
+    archive_policy.add_argument("--trigger", choices=("manual", "on_success"))
+    archive_policy.add_argument("--scope", choices=("job_complete",))
+    archive_policy.add_argument("--allow-relay", action="store_true")
+    archive_policy.add_argument("--allow-failed", action="store_true")
+    archive_policy.add_argument("--apply", action="store_true")
     credentials = cluster_commands.add_parser("credentials").add_subparsers(
         dest="credential_command", required=True
     )
@@ -566,6 +582,25 @@ def build_parser() -> argparse.ArgumentParser:
         item = job_commands.add_parser(operation)
         item.add_argument("job_id")
         item.add_argument("--json", action="store_true")
+    archive = job_commands.add_parser("archive", help="Preview or archive a terminal Job.")
+    archive.add_argument("selector")
+    archive.add_argument("--work", action="store_true", help="Resolve a semantic Work or Study.")
+    archive_action = archive.add_mutually_exclusive_group()
+    archive_action.add_argument("--apply", action="store_true")
+    archive_action.add_argument("--dry-run", action="store_false", dest="apply")
+    archive.set_defaults(apply=False)
+    archive.add_argument("--json", action="store_true")
+    archive_status = job_commands.add_parser("archive-status", help="Show the saved archive state.")
+    archive_status.add_argument("job_id")
+    archive_status.add_argument("--json", action="store_true")
+    artifact = job_commands.add_parser(
+        "download-artifact", help="Verify and download a managed artifact."
+    )
+    artifact.add_argument("job_id")
+    artifact.add_argument("name")
+    artifact.add_argument("destination", type=Path)
+    artifact.add_argument("--run-id")
+    artifact.add_argument("--attempt", type=int)
     logs = job_commands.add_parser("logs")
     logs.add_argument("job_id")
     logs.add_argument("--tail", type=int)
@@ -896,12 +931,14 @@ def build_parser() -> argparse.ArgumentParser:
     result_preview.add_argument("--run", dest="run_id")
     result_preview.add_argument("--attempt", type=int)
     result_preview.add_argument("--root", type=Path)
+    result_preview.add_argument("--clusters", type=Path)
     result_preview.add_argument("--json", action="store_true")
     result_list.add_argument("--root", type=Path)
     result_list.add_argument("--json", action="store_true")
     result_show = result_commands.add_parser("show")
     result_show.add_argument("selector")
     result_show.add_argument("--root", type=Path)
+    result_show.add_argument("--clusters", type=Path)
     result_show.add_argument("--json", action="store_true")
     result_show.add_argument(
         "--view", choices=("overview", "attempt", "metrics", "logs", "outputs", "provenance")

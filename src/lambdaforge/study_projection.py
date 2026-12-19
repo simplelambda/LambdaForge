@@ -364,11 +364,33 @@ def analysis_panel(value: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _cached_analysis(directory: Path, value: dict[str, Any], fingerprint: str) -> dict[str, Any]:
-    """One disposable, host-local post-hoc cache, never evaluated in the HPO heartbeat."""
+def _projection_analysis(value: dict[str, Any]) -> dict[str, Any]:
     from lambdaforge.analysis.StudyAnalysis import StudyAnalysis
+
+    design = StudyAnalysis._study_design(value)
+    # The reader also serves immutable older workers. Pass sweep geometry explicitly so
+    # their compute() cannot re-infer conditional domains from incomplete live evidence.
+    authored_space = design.get("space") if design.get("type") == "sweep" else None
+    analysis = StudyAnalysis.compute(
+        value,
+        objective=value.get("objective"),
+        authored_space=authored_space if isinstance(authored_space, Mapping) else None,
+        status="provisional",
+        provisional_bootstrap_replicates=200,
+    )
+    if isinstance(value.get("hpo_analysis"), Mapping):
+        analysis["live_hpo"] = value["hpo_analysis"]
+    return analysis
+
+
+def _cached_analysis(
+    directory: Path, value: dict[str, Any], fingerprint: str, *, persist: bool = True
+) -> dict[str, Any]:
+    """One disposable, host-local post-hoc cache, never evaluated in the HPO heartbeat."""
     from lambdaforge.runtime.CrossProcessFileLock import CrossProcessFileLock
 
+    if not persist:
+        return _projection_analysis(value)
     path = directory / "analysis-read-cache.json"
     lock = directory / "analysis-read-cache.lock"
     if path.is_symlink() or lock.is_symlink():
@@ -378,19 +400,7 @@ def _cached_analysis(directory: Path, value: dict[str, Any], fingerprint: str) -
             cached = json.loads(path.read_text(encoding="utf-8"))
             if cached.get("fingerprint") == fingerprint:
                 return dict(cached["value"])
-        design = StudyAnalysis._study_design(value)
-        # The reader also serves immutable older workers. Pass sweep geometry explicitly so
-        # their compute() cannot re-infer conditional domains from incomplete live evidence.
-        authored_space = design.get("space") if design.get("type") == "sweep" else None
-        analysis = StudyAnalysis.compute(
-            value,
-            objective=value.get("objective"),
-            authored_space=authored_space if isinstance(authored_space, Mapping) else None,
-            status="provisional",
-            provisional_bootstrap_replicates=200,
-        )
-        if isinstance(value.get("hpo_analysis"), Mapping):
-            analysis["live_hpo"] = value["hpo_analysis"]
+        analysis = _projection_analysis(value)
         descriptor, temporary = tempfile.mkstemp(prefix=".analysis-read-", dir=directory)
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as sink:
@@ -491,6 +501,25 @@ def projection_page(root: str, request: Mapping[str, Any]) -> dict[str, Any]:
     if view == "report-sections":
         # HTML is immutable finalized evidence. Materialize one disposable report-only byte
         # cache, then stream pages without rereading/encoding every document per page.
+        archive_source = request.get("archive_source")
+        if archive_source:
+            value = json.loads(path.read_text(encoding="utf-8"))
+            runs = [
+                dict(run, trial=candidate.get("trial"))
+                for candidate in value.get("candidates", ())
+                if isinstance(candidate, Mapping)
+                for run in candidate.get("runs", ())
+                if isinstance(run, Mapping)
+            ]
+            return _encoded_page(
+                {
+                    "sections": read_html_sections(
+                        runs, directory.parent, original_root=Path(archive_source)
+                    )
+                },
+                fingerprint,
+                int(request.get("offset", 0)),
+            )
         return _section_page(directory, path, fingerprint, int(request.get("offset", 0)))
     # These view-specific files are already projected by the execution host. Read only the
     # requested byte range: reparsing/re-encoding a large final analysis per page is quadratic.
@@ -598,7 +627,10 @@ def projection_page(root: str, request: Mapping[str, Any]) -> dict[str, Any]:
         value = panel_detail(value, view)
     elif view.startswith("analysis"):
         if path.name == "summary.json":
-            value = _cached_analysis(directory, value, fingerprint)
+            if request.get("archive_source"):
+                value = _cached_analysis(directory, value, fingerprint, persist=False)
+            else:
+                value = _cached_analysis(directory, value, fingerprint)
         if view == "analysis":
             value = analysis_panel(value)
     after = path.stat()
@@ -652,6 +684,7 @@ def read_html_sections(
     owned_root: Path,
     *,
     relocate: bool = False,
+    original_root: Path | None = None,
     skip_unretained: bool = False,
 ) -> list[dict[str, Any]]:
     """Explicit report-only read of finalized, checksummed project HTML artifacts.
@@ -686,6 +719,12 @@ def read_html_sections(
             continue
         raw_dir = Path(str(run["run_dir"]))
         run_dir = raw_dir if raw_dir.is_absolute() else root / raw_dir
+        if (
+            original_root is not None
+            and ".." not in raw_dir.parts
+            and raw_dir.is_relative_to(original_root)
+        ):
+            run_dir = root / raw_dir.relative_to(original_root)
         if relocate and not run_dir.is_relative_to(root):
             # Portable provider archives retain original paths in immutable result envelopes.
             # Reconnect only the exact recorded native Run/Attempt under the verified local

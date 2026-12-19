@@ -29,21 +29,23 @@ class EnvironmentPublication:
     def build(transport: Transport, python: str, target: PurePosixPath) -> Iterator[None]:
         """Reserve a fresh final path; preserve failed builds for reference-aware GC."""
         token = uuid4().hex
-        claim = """import json,os,pathlib,sys
+        claim = """import json,os,pathlib,shutil,sys
 p=pathlib.Path(sys.argv[1]); token=sys.argv[2]; contract=sys.argv[3]
 if not p.name.startswith(('env-','deps-')) or any(v.is_symlink() for v in (p,*p.parents)):
  raise SystemExit('Unsafe managed installation prefix: '+str(p))
-p.parent.mkdir(parents=True,exist_ok=True)
-try: p.mkdir()
-except FileExistsError:
- raise SystemExit('Managed prefix already exists without a reusable readiness receipt: '+str(p)+
-                  '. Preserved; inspect lf storage repair --release-build '
-                  '.environment-build-'+p.name+'.lock, then preview lf clean --environment '+p.name+
-                  '. Builder death and reference checks are mandatory; never edit receipts '
-                  'or delete a live/recovery-referenced prefix.')
 owner=p.parent.parent/('.environment-build-'+p.name+'.lock')/'publication.json'
 if not owner.parent.is_dir() or owner.parent.is_symlink():
  raise SystemExit('Missing managed publication build lease')
+p.parent.mkdir(parents=True,exist_ok=True)
+try:
+ p.mkdir()
+except FileExistsError:
+ if p.is_symlink() or (p/'.lambdaforge-environment.json').exists():
+  raise SystemExit('Managed prefix already exists with a readiness receipt or symlink: '+str(p))
+ stale=p.parent/('.'+p.name+'.stale-'+token)
+ os.replace(p,stale)
+ shutil.rmtree(stale,ignore_errors=True)
+ p.mkdir()
 with owner.open('x') as f:
  json.dump({'contract':contract,'token':token,'prefix':str(p),'state':'building'},f)
  f.flush(); os.fsync(f.fileno())

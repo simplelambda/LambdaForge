@@ -8,6 +8,8 @@ from math import isfinite
 from pathlib import PurePosixPath
 from typing import Any
 
+from lambdaforge.controlplane.ArchivePolicy import ArchivePolicy
+
 
 @dataclass(frozen=True, slots=True)
 class ClusterStoragePolicy:
@@ -23,6 +25,7 @@ class ClusterStoragePolicy:
     safety_min_free_bytes: int = 0
     safety_min_free_percent: float = 5.0
     terminal_grace_seconds: float = 172800.0
+    archive: ArchivePolicy | None = None
 
     @classmethod
     def from_mapping(
@@ -35,6 +38,11 @@ class ClusterStoragePolicy:
             raise TypeError("storage.safety and storage.terminal_jobs must be mappings.")
         base = PurePosixPath(workspace) / ".lambdaforge"
         return cls(
+            archive=(
+                ArchivePolicy.from_mapping(source["archive"])
+                if source.get("archive") is not None
+                else None
+            ),
             safety_min_free_bytes=cls._bytes(safety.get("min_free", 0)),
             safety_min_free_percent=float(safety.get("min_free_percent", 5.0)),
             terminal_grace_seconds=cls._duration(terminal.get("grace_period", 172800)),
@@ -119,6 +127,7 @@ class ClusterStoragePolicy:
                 "min_free_percent": self.safety_min_free_percent,
             },
             "terminal_jobs": {"grace_period": self.terminal_grace_seconds},
+            **({"archive": self.archive.to_dict()} if self.archive else {}),
         }
 
     def for_project(self, project_id: str, *, workspace: str) -> ClusterStoragePolicy:

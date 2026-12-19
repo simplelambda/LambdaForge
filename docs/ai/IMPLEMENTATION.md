@@ -2,6 +2,27 @@
 
 [Resumen técnico en español](IMPLEMENTATION.es.md).
 
+## Job archive placement
+
+Opt-in `storage.archive` connects the Job controller to mounted storage and configured
+storage profiles. Native streaming verifies the versioned content fingerprint of the
+complete Job tree, including empty directories. The persisted archive receipt routes
+reads and supports retrying release after interruption. CLI and the project-scoped Python
+API use the same transaction. Read-only HTTP and agent status calls leave automatic
+archive execution to native CLI observation and monitoring.
+
+Disposable fixtures cover preview, copy, move, destination conflicts, source changes,
+interrupted release and unconfigured Jobs. Loopback providers cover Work and Study reads,
+managed artifact download, portable export/import and an unchanged fixed-extension plan
+after relocation. Real SSH peers, SLURM and storage volumes still require site acceptance.
+The current scope is `job_complete` for self-contained provider workspaces. Fleet storage,
+remote archive retirement and cross-host validation without a compatible native runtime
+and exact inputs remain outside this acceptance. See the [archive guide](../MANUAL.md#guide-job-archive).
+
+Verification passed 110 targeted regressions. After adding canonical tree verification, the 10
+archive tests and the focused transfer checks passed. Ruff, mypy on 25 source modules, wheel and
+sdist builds, and the wheel smoke check passed.
+
 ## Alpha preparation
 
 The current development release uses configured direct artifact routing, endpoint-side
@@ -865,7 +886,7 @@ must not be presented as available by the CLI, capability catalog, or documentat
 | 25–26 | Codex and second client | Real stdio clients; preserve client configuration | real Codex discovery/calls verified; second vendor/conversation pending |
 | 27–31 | Scaffold/init/sync/dependencies | Legacy scaffold, personalization, offline failures | implemented; real offline installer failure verified |
 | 32–36, 40–43 | Markdown memory + derived index + evidence references | External edits, CAS, corruption, backlinks | in progress |
-| 37 | Opt-in local semantic retrieval | Incremental/hybrid/versioned model, textual fallback | pending |
+| 37 | Opt-in local semantic retrieval | Incremental/hybrid/versioned model, textual fallback | Local implementation verified. See December 19 checks below. |
 | 38–39 | Optional Obsidian adapter | Headless Markdown, existing/external vaults | headless and explicit local desktop helpers tested; external binding/real desktop pending |
 | 44–47 | Python GUI API; Textual configuration | Same services, feedback, no shell CLI adapters | facade/panel/example implemented; complete orchestration pending |
 | 48, 50–53 | Package and security/protocol/scaffold tests | Installed wheel outside checkout, no LLM key | installed wheel, note approvals and loopback HTTP verified; full scientific gates pending |
@@ -1103,7 +1124,26 @@ backpressure, phase-aware peer commitments/crash reconciliation, native legacy o
 reconciliation, complete historical hardware-event reports and authorized provider acceptance.
 Do not repeat the verified observer/cache/UUID/fairness work or change WISDOM to pass these gates.
 
-## Incremental fixed Study extensions — 2026-10-14, unfinished
+## Controlled Study extension API and portable collection import — 2026-12-09
+
+The original series planner remains the sole authority for the exact delta. The public
+CLI/Python/HTTP workflow adds separate approvals, terminal partial origins and read-only
+portable series import over verified native packages. No change to retry semantics or the
+native Study summary. Still unsupported: extending active/unknown origins, filling original
+incomplete cells via Extend, and executable adoption of an imported series. SimpleAIStudio
+client integration and real cluster execution were not performed.
+
+The follow-up accepts structured JSON values, including in sparse deltas when the
+retained parser advertises support. Loopback fixtures cover completed retry Job
+results that point to an Execution still owned by an earlier Job, missing result
+pointers and contradictory pointers. WISDOM jobs were not probed or changed.
+
+Git review is now scoped to the nested project, including when a sibling diff exceeds the
+metadata budget. Native CPU/loopback retry fixtures retain distinct approved Attempt code
+cohorts, reject misplaced approvals, and preserve the recovered cohort in portable series imports.
+Live consumer acceptance of this follow-up has not been performed by LambdaForge.
+
+## Incremental fixed Study extensions — historical 2026-10-14 snapshot
 
 The attached incremental extension request is **not completed**. The implementation checkpoint
 is [STUDY_EXTENSIONS.md](../MANUAL.md#guide-study-extensions); no release version is bumped.
@@ -2813,3 +2853,58 @@ passes for all three touched files; mypy passes for both source interfaces. No d
 or release bump. Existing immutable running Jobs are not hot-patched: the correction is for the
 next explicitly deployed runtime. Reducing the long SASA initialization requires consumer-side
 work; no WISDOM optimization or current-runtime rollout is claimed here.
+
+## Studio continuity and local retirement, 18 December 2026
+
+The Studio build uses 0.19.0+studio.1 from a temporary copy of the local tree, including
+pending archive, transfer, recovery and extension work. The upstream release stays at
+0.19.0. Studio records the wheel digest and checks it during packaging. The new
+KnowledgeService spaces, revision history, signed memory proposals, derived vector
+index and retirement API are covered by focused native tests.
+
+115 passed in the Forge selection. The two optional protocol modules skipped there
+passed separately with SDK 2.3 (8 tests). The opt-in Codex test remains unverified.
+Ruff, mypy, wheel and sdist build and the extracted wheel smoke check passed.
+Studio ran 74 backend tests and 27 subtests plus two separate MCP tests. Its
+docs/continuity.md records native captures, migration and compatibility details.
+No dependencies were installed and no real cluster was changed.
+
+Acceptance remains partial. The default local vectors cover a small bilingual
+vocabulary. Metadata resolution can return unverified. StudySeries retention still
+blocks removal. Verify authenticated handoffs and archived evidence with permission
+in a disposable multi-cluster project before claiming end-to-end acceptance.
+
+### December 19, 2026 · Local Studio acceptance
+
+The final pinned wheel is 0.19.0+studio.3, SHA-256
+c4edf0142b94c4ad9ca06a602e70b006dd4a16aa5e70774202bc4bad0db9a845.
+The earlier studio.1 build is superseded. Only the local build identifier differs
+across the 394 Python source files compared with the checkout. The release version
+remains 0.19.0. Studio records the provenance in docs/continuity.md.
+
+The local series journal resolves series and hash-pinned revision references.
+Imported package indexes can confirm registration only. The last known Job location
+is distinct from the original cluster. A verified copy awaiting source release is
+still an incomplete move. The native interrupted-release regression checks both states.
+
+A clean Python 3.14 install exposed lost parameter annotations on isolated MCP
+validation. The fix publishes the bound operation's resolved annotations. The installed
+wheel passed pip check, smoke checks and 24 HTTP, MCP, isolation and memory tests
+outside the checkout. The stdio client verified the required config parameter and
+validated the disposable Work. A separate source run passed 45 focused tests.
+Test counts overlap between environments.
+
+Run `PYTHONPATH=src python tests/agents/benchmark_memory.py --extra-notes 1000`.
+Optionally supply `--snapshot PATH` for an already provisioned sentence-transformers
+model. Eight synthetic bilingual queries returned the target first 4/8 times with
+the built-in encoder (0.044 s) and 7/8 with local Qwen3-Embedding-0.6B
+(4.909 s on CPU, load excluded, 256 tokens, normalized, snapshot
+97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3). Hybrid search over 1,008 notes took
+1.375 s cold and 0.124 s warm. This is a small reproducible sample, with no learned
+weights shipped or downloaded by Forge.
+
+The Linux desktop restarted across simulated providers with the official SDK.
+A separate offline check of real adapters observed Claude listing tools and loading
+a session. Codex and Antigravity required login. The tested move used two disposable
+local profiles. Account-backed tool use, prolonged research and independent machines
+remain unverified. Keep unknown operations unresolved without authoritative evidence.

@@ -215,24 +215,20 @@ def test_failed_publication_is_diagnosed_not_ready_and_gc_respects_references(tm
     assert not (root / ".lambdaforge-environment.json").exists()
     assert not (tmp_path / "state/active-environment").exists()
     before = _tree(root)
-    # No destructive repair, even with a new caller holding the build lease.
-    with pytest.raises(RuntimeError, match="already exists"):
-        provider.prepare(
-            profile, RuntimeCheckedTransport(), bundle, remote_bundle_dir=bundle.directory
-        )
-    assert _tree(root) == before
     refs = {"environments": [str(bundle.environment_id)]}
     plan = StorageOperations.gc(descriptor(tmp_path), refs, apply=True)
     assert root.exists() and bundle.environment_id not in {v["name"] for v in plan["candidates"]}
     eligible = StorageOperations.gc(descriptor(tmp_path), {})
     assert bundle.environment_id in {v["name"] for v in eligible["candidates"]}
-    StorageOperations.gc(descriptor(tmp_path), {}, apply=True)
-    assert not root.exists()
+    # Even without manual GC, a subsequent build under the exclusive build lease
+    # safely recycles an unsealed failed/interrupted prefix instead of deadlocking forever.
+    assert _tree(root) == before
     recovered = provider
     recovered.broken = False
     assert not recovered.prepare(
         profile, RuntimeCheckedTransport(), bundle, remote_bundle_dir=bundle.directory
     ).reused
+    assert (root / ".lambdaforge-environment.json").exists()
 
 
 def test_published_broken_prefix_is_detected_and_never_modified(tmp_path: Path):

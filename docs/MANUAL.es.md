@@ -54,6 +54,7 @@ Este es el único manual público del framework; las guías detalladas son capí
   - [Promoción explícita desde un Work ordinario](#guide-work-results-promoción-explícita-desde-un-work-ordinario)
   - [Portabilidad y disponibilidad remota](#guide-work-results-portabilidad-y-disponibilidad-remota)
   - [Evidencia en ampliaciones de Studies fijos](#guide-work-results-evidencia-en-ampliaciones-de-studies-fijos)
+  - [Archivar Jobs terminados de un proveedor](#guide-job-archive)
 - [22. Productos científicos durables: base implementada](#guide-products)
   - [Identidades y contratos](#guide-products-identidades-y-contratos)
   - [API de publicación explícita](#guide-products-api-de-publicación-explícita)
@@ -2864,6 +2865,67 @@ son requisitos externos.
 Consulta [el ejemplo ejecutable](../examples/work_results/README.md): Study → ModelSet seleccionado →
 Work de visualización → HTML → export/import, sin repetir entrenamiento.
 
+<a id="guide-job-archive"></a>
+
+### Archivar Jobs terminados de un proveedor
+
+Activa `storage.archive` en el perfil del clúster de cómputo en `lambdaforge.clusters.yaml`.
+
+```yaml
+clusters:
+  compute:
+    storage:
+      archive:
+        path: /mnt/bulk/lambdaforge/{project}/{study}/{job_id}
+        mode: move
+        trigger: on_success
+        scope: job_complete
+```
+
+Con un montaje, la copia se ejecuta en el host de cómputo. Configura
+`destination_cluster: vault` para resolver la ruta absoluta en otro perfil de almacenamiento.
+LambdaForge comprueba rutas SSH directas. El controlador solo retransmite los datos si se
+configura `allow_relay: true`. Al aplicar se crea el directorio de destino. Usa un
+almacenamiento con los permisos adecuados y conserva el perfil de destino para futuras consultas.
+
+Las variables son `{project}` (ID del proyecto), `{cluster}`, `{date}` (fecha de creación
+del Job en UTC), `{experiment}`, `{study}`, `{work}` (nombre visible del Job) y
+`{job_id}`, obligatorio como último componente. Los valores se sanean. El modo predeterminado
+`copy` conserva el espacio de trabajo original. `move` publica una copia verificada, registra
+su ubicación y libera el espacio del Job. El alcance `job_complete` incluye sus resultados,
+artefactos gestionados, checkpoints, telemetría y logs. Los datasets, productos y ficheros
+publicados fuera del Job conservan sus propios contratos de almacenamiento.
+
+```bash
+lf clusters archive compute --path '/mnt/bulk/{project}/{job_id}' --mode move
+lf clusters archive compute --path '/mnt/bulk/{project}/{job_id}' --mode move --apply
+lf jobs archive JOB_ID --json
+lf jobs archive JOB_ID --apply
+lf jobs archive WORK_O_ESTUDIO --work --apply
+lf jobs archive-status JOB_ID --json
+lf results show JOB_ID --view outputs --run RUN_ID
+lf jobs download-artifact JOB_ID nombre-artefacto ./salida --run-id RUN_ID
+```
+
+El comando de archivo previsualiza la ruta y los bytes lógicos que se pueden liberar.
+`on_success` se ejecuta cuando el controlador de CLI o el monitor nativo observa el éxito.
+Si falla el archivado, `archive-status` muestra el diagnóstico y se puede reintentar
+explícitamente. Para respaldar un Job fallido, usa `copy` manual con `allow_failed: true`.
+El movimiento requiere un espacio de trabajo terminal autocontenido y respeta las protecciones
+de recuperación, consumidores activos y cola. Los Jobs Fleet y las ejecuciones almacenadas
+fuera del espacio del proveedor siguen sus flujos de exportación o retención.
+
+Los Jobs movidos conservan su identidad y usan el transporte de archivo para inspeccionar Work
+y estudios, descargar artefactos y exportar. Los deltas de un estudio fijo se ejecutan en el
+clúster de cómputo revisado. La validación de una extensión requiere Python con LambdaForge
+compatible en el destino y acceso a los inputs exactos. Para exportar productos publicados fuera
+del Job, esos productos deben ser accesibles. Conserva el registro del Job como índice de
+ubicación. Desactiva futuros archivados con `lf clusters archive compute --disable --apply`.
+
+En Python, importa `ArchivePolicy` desde `lambdaforge.api` y usa
+`LambdaForgeAPI.configure_archive`, `archive_policy`, `archive_job`, `archive_work`,
+`archive_status` y `download_job_artifact`.
+
 <a id="guide-work-results-evidencia-en-ampliaciones-de-studies-fijos"></a>
 
 ### Evidencia en ampliaciones de Studies fijos
@@ -3314,7 +3376,7 @@ En búsqueda adaptativa, los conteos describen la ventana de propuestas actual (
 techo de candidatos), no prometen ejecutar todas las propuestas. La replicación se vuelve
 obligatoria al proponer el candidato. En un sweep fijo, los conteos cubren todo el diseño declarado.
 
-Para combinaciones extra selectivas, `sweep.include` añade puntos escalares activos completos sin
+Para combinaciones extra selectivas, `sweep.include` añade puntos JSON activos completos sin
 ampliar los productos de los dominios base. `sweep.candidates` selecciona solo puntos explícitos
 dentro del espacio. Ambos usan la misma autoridad de activación, rechazando claves inactivas o
 ausentes. Un punto include ya presente en la base no se duplica. Ejemplos y ampliación incremental
@@ -3366,12 +3428,15 @@ previsto de ramas independientes, sin importar ni modificar ningún proyecto con
 
 [English](MANUAL.md#guide-study-extensions)
 
-Edita el **YAML original** y pulsa **Extend Study… → Review changes → Extend Study**.
-El diálogo muestra Runs conservados, celdas nuevas, destino, revisión y recuentos. Tras confirmar
-se envía solo el delta y se abre la serie acumulada. No necesitas escribir otro YAML.
+Edita el **YAML original** y ejecuta `lf studies extend ... --dry-run`. Revisa los Runs
+conservados, las celdas nuevas, el destino y los recuentos. Tras aplicar el plan revisado se
+envía solo el delta; la API ofrece la vista de la serie acumulada. No necesitas escribir otro YAML.
 
-El origen debe ser un **sweep fijo propio, finalizado correctamente y con seeds explícitas**,
-también condicional. Amplía sus candidatos **o** añade seeds; completa cada revisión antes de
+El origen debe ser un **sweep fijo propio, terminal, con seeds explícitas y al menos una celda
+correcta verificada**, también condicional. Si el origen es parcial, se conservan los Runs
+correctos y las celdas antiguas incompletas siguen en el diseño sin relanzarse.
+No se aceptan orígenes activos, desconocidos o sin resultado terminal válido.
+Amplía sus candidatos **o** añade seeds; completa cada revisión antes de
 ampliar otra vez. En un diseño rectangular sin puntos explícitos, añade valores a una dimensión
 existente cada vez. En diseños condicionales/selectivos se comparan candidatos activos exactos.
 Reordenar/insertar se admite. Quitar candidatos, cambiar ciencia o añadir valores
@@ -3406,6 +3471,26 @@ Sin `--dry-run` también se hace solo preview. Este no escribe revisiones, reser
 seeds ni descarga modelos/checkpoints/artefactos/historial de epochs. Verificar inputs tipados puede
 calcular hashes de su contenido. Validar importa la Work real; una sesión de agente READ/PLAN no
 autoriza esa importación por sí sola. No se expone apply libre por MCP.
+
+El preview devuelve `comparison.counts` (`reused`, `new`, `total` e `incomplete` si
+procede), `comparison.operational_changes`, `code_compatibility` y `required_approvals`.
+Al aplicar, añade `--accept-code-change` si se propone una cohorte nueva y
+`--accept-operational-changes` si cambian `resources` o la política nativa `execution`.
+El hash y las aprobaciones quedan registrados por separado. Un argumento de `with:`
+(incluido el número de workers) no pasa a ser operacional por su nombre.
+
+Python: `LambdaForgeAPI(project_root=...).extend_study(study, config_path, *, dry_run=True,
+plan_hash=None, target=None, code_policy="revisioned", accept_code_change=False,
+accept_operational_changes=False)`. Para aplicar, usa `dry_run=False` y el hash revisado.
+El `StudyExtensionReceipt` incluye `study_series_id`, `state`, `created` y
+`job_id`/`job` si hay delta. Un cambio científico incompatible devuelve
+`STUDY_EXTENSION_CONFLICT` con `details.conflicts[].field` y `.reason` (en CLI JSON:
+`context.conflicts`). El cliente HTTP usa los mismos argumentos en
+`POST /api/v1/studies/extend`. Preview y apply requieren `OPERATE` porque la validación
+nativa importa código del proyecto. `GET /api/v1/studies/series/{id}` (`READ`) muestra
+recuentos requeridos y verificados, más `observed_completed` en series propias.
+`POST /api/v1/studies/series/refresh` (`OPERATE`, cuerpo `{"series_id": "..."}`) verifica
+y sella resultados terminales del delta.
 
 <a id="guide-study-extensions-ejemplo-de-regularización"></a>
 
@@ -3457,8 +3542,9 @@ Esto añade exactamente dos candidatos, no todas las combinaciones con λ=0.2/0.
 sin cambios son ocho Runs nuevos. Usa los nombres reales de argumentos de tu Work. Cada punto debe
 incluir **todas las dimensiones activas y ninguna inactiva**: el control `max` no tiene `heat`
 ni `lambda_`. Include es una unión: un punto ya presente en la base no se ejecuta dos veces;
-entradas duplicadas dentro de `include` se rechazan. Los valores son escalares JSON finitos, no
-listas ni abreviaturas de dominios por rama. Conserva los include anteriores en próximas revisiones.
+entradas duplicadas dentro de `include` se rechazan. Cada campo es un valor JSON, que puede ser
+una lista o un objeto si el Work lo acepta; no se expande como dominio. Conserva las entradas
+anteriores de `include` en próximas revisiones.
 
 La opción avanzada `sweep.candidates` ejecuta **solo** los puntos completos enumerados dentro del
 `space` declarado, sin recorrer su producto. Es incompatible con `include`. El delta disperso
@@ -3481,6 +3567,21 @@ Serie, revisión, Execution, Job, Run y Attempt tienen identidades distintas. La
 se referencia: no se copia a otra Execution ni se renumera en disco. Candidato se identifica por
 parámetros normalizados exactos; `true`, `1` y `1.0` no se confunden. Se conservan Trial original,
 Execution/Run/Attempt, seed, identidad de inputs y checksum. No cambian CodeIdentity ni IDs globales.
+Los valores estructurados usan JSON canónico exacto: las claves deben ser cadenas y su orden
+no importa; las listas conservan el orden y los números deben ser finitos.
+
+Tras un retry nativo exitoso, usa el ID del Job exitoso para revisar la extensión. Se localiza
+la Execution mediante el resultado de ese Job o, si falta, la referencia exacta de recuperación.
+La Execution sigue perteneciendo a su Job original en el mismo clúster; referencias
+contradictorias se rechazan. La serie registra tanto el Job exitoso como el propietario original.
+Si el retry usó un cambio de código aprobado, se comprueba cada Attempt con su propio código y
+la definición original de la celda. Si el Attempt antiguo no registró el código, se verifica
+mediante la huella y el historial nativo de recuperación de su Job exacto. Los Runs se conservan
+en el mismo Study, pero su análisis separa las cohortes de código.
+
+Si el proyecto está dentro de un monorepo Git, la revisión solo inspecciona el diff del árbol de
+trabajo y los archivos sin seguimiento de la raíz del proyecto. Se conserva la revisión del
+repositorio como procedencia y no cambian las identidades nativas de los Runs.
 
 La política predeterminada `--code-policy revisioned` no exige que el repositorio original estuviera
 limpio. Identidad exacta o prueba de HEAD limpio idéntico con solo el YAML cambiado permiten
@@ -3509,8 +3610,10 @@ corrupta/ausente siguen bloqueando; Work fuera del proyecto no está admitida. L
 
 Se reutilizan checks nativos de configuración/Run para conservar clase, parámetros fijos, contenido
 exacto de inputs/datasets/productos, objetivo/dirección, semántica de métricas, seeds y contratos de
-publicación. Agregado y últimos Attempts autoritativos deben coincidir. Celdas requeridas
-failed/pruned/incompletas se reparan antes con retry; no se convierten en evidencia completa.
+publicación. Agregado y últimos Attempts autoritativos deben coincidir. Las celdas antiguas
+fallidas, podadas o incompletas no cuentan como evidencia completa y no se envían en el delta.
+Para repararlas y sumar su evidencia, utiliza el retry nativo antes de ampliar; una serie
+ya revisada rechaza cambios posteriores en la evidencia de origen.
 
 El orden histórico de Trials se reconstruye desde el snapshot `authored.yaml` propio de la
 Execution, no desde el YAML original ya editado. Sus valores JSON exactos deben coincidir con
@@ -3539,16 +3642,16 @@ equivalentes.
 
 No se acredita cada byte de binarios arbitrarios instalados. El modo estricto rechaza otro framework,
 entorno o tipo de GPU conservados. Entornos remotos no gestionados, ampliación GPU local, migración,
-Fleet, HPO adaptativo, replicación secuencial automática, dimensiones estructuradas y
+Fleet, HPO adaptativo, replicación secuencial automática y
 Works compuestos quedan fuera del contrato inicial; no se simulan mediante reinicio completo.
 
 <a id="guide-study-extensions-análisis-acumulado"></a>
 
 ### Análisis acumulado
 
-El catálogo científico agrupa revisiones opt-in bajo una serie, con Runs/métricas/gráficas acumulados,
-revisiones, Jobs nativos e historial. Cada Job mantiene logs, cancelación y Resume. Los Jobs físicos
-siguen en Advanced Jobs y `lf jobs`; no cambian Studies normales ni selectores existentes.
+La vista de la serie agrupa Runs, métricas, revisiones y Jobs nativos. Cada Job mantiene sus logs,
+cancelación y recuperación. Los Jobs físicos siguen disponibles en `lf jobs`; no cambian los
+Studies normales ni sus selectores.
 
 `StudyExtensionService.overview()` proyecta metadatos y `.analysis()` reutiliza StudyAnalysis,
 seeds emparejadas y fingerprint acumulado independiente, sin sobrescribir el análisis original.
@@ -3599,9 +3702,12 @@ Execution/checkpoint de entrenamiento que continuar, no que haya que reiniciar e
 La búsqueda de recuperación descarta Executions locales ajenas al Job exacto.
 
 Jobs/Executions referenciados y entornos se protegen de borrado/GC. Exportar la serie genera una
-colección de paquetes nativos independientes, journal y JSON/HTML acumulados de solo lectura.
-Un fallo conserva el parcial y su diagnóstico. Se pueden importar paquetes individualmente como
-evidencia; adoptar/migrar una serie ejecutable no está soportado. Exportar una Execution no finge
+colección de paquetes nativos completos, journal y JSON/HTML acumulados de solo lectura.
+Un fallo conserva el parcial y su diagnóstico. `lf import PATH --apply` o
+`ResultStore.import_export(PATH, apply=True)` registra una colección v2 y su vista unificada.
+Consulta `lf studies show SERIES --json` o `ResultStore.imported_series(SERIES)`: cada celda
+enlaza al paquete nativo exacto para sus curvas y artefactos. Sigue siendo posible importar los
+paquetes individualmente; adoptar/migrar una serie ejecutable no está soportado. Exportar una Execution no finge
 contener toda su serie.
 
 <a id="guide-study-extensions-verificación"></a>
@@ -6301,7 +6407,7 @@ duplicados, symlinks, planes obsoletos y sobrescrituras. Conserva los bytes orig
 datos científicos, índices, plugins ni archivos ajenos. La ruta debe estar dentro del proyecto,
 fuera del vault y tener un directorio padre existente. No es `lf export STUDY` ni recovery.
 MCP `knowledge_export` solo revisa; aplicar usa `knowledge.export` con aprobación humana separada
-y hash del inventario completo. Vaults externos y búsqueda semántica siguen pendientes.
+y hash del inventario completo. Los vaults externos siguen pendientes.
 
 Diagnóstico Obsidian consulta PATH/configuración/indicios de escritorio sin asumir instalación,
 versión ni aplicación abierta. La prueba explícita de la [CLI oficial](https://obsidian.md/help/cli)
@@ -6333,7 +6439,37 @@ fuentes oficiales y límites. WISDOM, clusters y evidencia científica existente
 Los modelos exponen declaraciones y docstrings reales sin importar Torch; no se inventan shapes.
 Contratos/miembros/provenance/consumidores de productos son metadata. Runs/curvas/logs seleccionados
 y recursos de un cluster son consultas explícitas nativas; preview de texto verifica ownership e
-integridad con límite de 64 KiB. Resto de acciones científicas, semántica, vault externo, cobertura total
+integridad con límite de 64 KiB. Resto de acciones científicas, vault externo, cobertura total
 de APIs y conversaciones completas siguen en el registro de pendientes.
 
 <a id="guide-graph-science"></a>
+
+## Memoria del proyecto y retirada local
+
+La compilación local de Studio añade `KnowledgeService(scope, space="memory")` con
+Markdown en `agent-memory/`. El espacio predeterminado conserva `knowledge/`. Inicializa
+cada espacio explícitamente. Las notas v1 se actualizan al editarlas. La v2 conserva
+espacio, editor, origen y motivo. Consulta `history` y `revision` y usa `restore` con
+la revisión vigente. Archiva antes de usar `purge`. Esta operación borra el documento
+y sus versiones gestionadas. Auditoría, propuestas, respaldos e índices antiguos tienen
+retención independiente.
+
+La búsqueda admite text, semantic e hybrid. El vector local cubre vocabulario científico
+limitado en español e inglés. Python admite un codificador local con identidad de modelo y
+configuración. SQLite indexa fragmentos solapados por revisión. Reconstruye solo el índice
+derivado. Copia el proyecto cerrado con .lambdaforge y conserva el project_id explícito de
+pyproject.toml al trasladarlo. ApprovalService requiere revisión humana para las propuestas
+y limita su vigencia a 900 segundos.
+
+Usa `{"kind":"series","id":series_id}` para la última revisión registrada y
+`{"kind":"revision","series_id":series_id,"id":revision_hash}` para una revisión fija.
+Un índice importado permite confirmar el registro de la serie. Para verificar una revisión
+concreta se requiere el diario original. Las referencias a Jobs indican la última ubicación
+y estado de archivo registrados. Solo un archivo verificado y terminado se marca como
+archivado. Consultar metadatos no contacta con el clúster ni abre los artefactos.
+
+`LambdaForgeAPI.retire_lineage(key)` previsualiza el historial local de un Job con sus
+dependencias de recuperación o una Execution local exacta. Confirma con plan_hash.
+Los trabajos activos, desconocidos, retenidos o archivados quedan protegidos. El progreso
+se guarda en .lambdaforge/retirements. Reintenta con el mismo hash si coincide el alcance
+pendiente. Revisa de nuevo cualquier cambio de alcance.

@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 
 from lambdaforge.cli.common import age, current_diagnostic_context, job_resources
 from lambdaforge.controlplane.ClusterCatalog import ClusterCatalog
+from lambdaforge.controlplane.JobArchiveService import ArchivePlan
 from lambdaforge.controlplane.JobGroupStore import JobGroupStore
 from lambdaforge.controlplane.jobs import JobState
 from lambdaforge.controlplane.JobService import JobService
@@ -47,9 +48,52 @@ def run_job_command(arguments: argparse.Namespace) -> int:
                     f"{resources}"
                 )
         return 0
+    if arguments.job_command == "archive":
+        outcome = (
+            jobs.archive_work(arguments.selector, dry_run=not arguments.apply)
+            if arguments.work
+            else jobs.archive_job(
+                jobs.resolve_selector(arguments.selector), dry_run=not arguments.apply
+            )
+        )
+        if arguments.json:
+            print(json.dumps(outcome.to_dict(), indent=2))
+        elif isinstance(outcome, ArchivePlan):
+            print(
+                f"{outcome.job_id} · {outcome.mode} · {outcome.destination_cluster} "
+                f"{outcome.destination_path} · {outcome.reclaimable_bytes} reclaimable bytes"
+            )
+        else:
+            print(f"{outcome.job_id} · {outcome.state} · {outcome.released_bytes} released bytes")
+            if outcome.error:
+                print(outcome.error)
+        return 1 if not isinstance(outcome, ArchivePlan) and outcome.state == "failed" else 0
     selected_job_id: str = (
         jobs.resolve_selector(arguments.job_id) if hasattr(arguments, "job_id") else ""
     )
+    if arguments.job_command == "archive-status":
+        status = jobs.archive_status(selected_job_id)
+        if arguments.json:
+            print(json.dumps(status.to_dict(), indent=2))
+        else:
+            print(
+                f"{status.job_id} · {status.state} · {status.current_cluster} "
+                f"{status.current_path}"
+            )
+            if status.error:
+                print(status.error)
+        return 0
+    if arguments.job_command == "download-artifact":
+        print(
+            jobs.download_job_artifact(
+                selected_job_id,
+                arguments.name,
+                arguments.destination,
+                run_id=arguments.run_id,
+                attempt=arguments.attempt,
+            )
+        )
+        return 0
     if arguments.job_command == "recovery-dependencies":
         plan = jobs.recovery_dependencies(
             selected_job_id, apply=arguments.apply, limit=arguments.limit

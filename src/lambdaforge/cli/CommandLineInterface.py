@@ -219,15 +219,15 @@ class CommandLineInterface:
                 queue_service.abort(arguments.on, arguments.remove_pending)
             elif arguments.apply:
                 raise ValueError("--apply requires --remove-pending JOB_ID.")
-            payload = queue_service.snapshot(arguments.on)
+            queue_payload = queue_service.snapshot(arguments.on)
             jobs = JobService(catalog)
             lines = []
-            payload["entries"] = [
+            queue_payload["entries"] = [
                 row
-                for row in payload["entries"]
+                for row in queue_payload["entries"]
                 if arguments.all or row["phase"] not in {"aborted", "released"}
             ]
-            for index, item in enumerate(payload["entries"], 1):
+            for index, item in enumerate(queue_payload["entries"], 1):
                 try:
                     record = jobs.get(item["job_id"], refresh=False)
                     state = item.get("last_provider_state", record.state.value)
@@ -237,7 +237,7 @@ class CommandLineInterface:
                 item.update(position=index, last_known_state=state, name=name)
                 lines.append(f"{index:>3}  {name}  {state}  {item['job_id']} ({item['phase']})")
             cls._render(
-                payload,
+                queue_payload,
                 ("FIFO order · last recorded Job state (not a liveness probe)\n" + "\n".join(lines))
                 if lines
                 else "No queued Jobs on this project/cluster.",
@@ -930,7 +930,6 @@ class CommandLineInterface:
 
             return run_result_table(arguments, store)
         if arguments.result_command == "materialize":
-            from lambdaforge.controlplane.ClusterCatalog import ClusterCatalog
             from lambdaforge.controlplane.DependencyMaterialization import DependencyMaterialization
 
             print(
@@ -946,6 +945,30 @@ class CommandLineInterface:
                 )
             )
             return 0
+        if (
+            arguments.result_command in {"show", "preview-output"}
+            and arguments.root is None
+            and arguments.selector.startswith("job-")
+        ):
+            jobs = JobService(ClusterCatalog.load(arguments.clusters))
+            try:
+                record = jobs.get(arguments.selector, refresh=False)
+            except FileNotFoundError:
+                pass
+            else:
+                preview = arguments.result_command == "preview-output"
+                value = jobs.work_result_view(
+                    record.job_id,
+                    view="outputs" if preview else arguments.view or "overview",
+                    run_id=arguments.run_id,
+                    attempt=arguments.attempt,
+                    **({"artifact_preview": arguments.name} if preview else {}),
+                )
+                if preview and not arguments.json:
+                    print(str(value["notice"]) + "\n" + str(value.get("content") or ""))
+                else:
+                    print(json.dumps(value, indent=2))
+                return 0
         if arguments.result_command == "preview-output":
             value = store.output_preview(
                 arguments.selector,

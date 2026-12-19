@@ -96,6 +96,37 @@ class LambdaForgeHTTPClient:
     def validate_work_config(self, config_path: str) -> dict[str, Any]:
         return self._request("POST", "/api/v1/works/validate", body={"config_path": config_path})
 
+    def extend_study(
+        self,
+        study: str,
+        config_path: str,
+        *,
+        dry_run: bool = True,
+        plan_hash: str | None = None,
+        target: str | None = None,
+        code_policy: str = "revisioned",
+        accept_code_change: bool = False,
+        accept_operational_changes: bool = False,
+    ) -> dict[str, Any]:
+        """Preview or submit an explicitly approved Study extension."""
+        return self._request(
+            "POST", "/api/v1/studies/extend",
+            body={
+                "study": study, "config_path": config_path, "dry_run": dry_run,
+                "plan_hash": plan_hash, "target": target, "code_policy": code_policy,
+                "accept_code_change": accept_code_change,
+                "accept_operational_changes": accept_operational_changes,
+            },
+        )
+
+    def get_study_series(self, series_id: str) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/studies/series/" + quote(series_id, safe=""))
+
+    def refresh_study_series(self, series_id: str) -> dict[str, Any]:
+        return self._request(
+            "POST", "/api/v1/studies/series/refresh", body={"series_id": series_id}
+        )
+
     def execute_local_work(
         self,
         config_path: str,

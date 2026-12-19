@@ -43,7 +43,7 @@ os.execvpe(command[0],command,environment)
 
 
 def native_library_report(
-    policy: Mapping[str, Any] | None = None, *, verify: bool = False
+    policy: Mapping[str, Any] | None = None, *, verify: bool = False, require_loaded: bool = True
 ) -> dict[str, Any]:
     """Read bounded runtime-library provenance; never import scientific packages here."""
     if policy is None:
@@ -81,7 +81,7 @@ def native_library_report(
                     f"Native library origin mismatch: {family}; expected={expected}; "
                     f"loaded={actual}"
                 )
-            if family == "libstdc++" and not actual:
+            if require_loaded and family == "libstdc++" and not actual:
                 raise RuntimeError(f"Selected C++ runtime was not observed loaded: {expected}")
             if actual:
                 validated.append(str(expected))

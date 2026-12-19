@@ -17,10 +17,12 @@ from pathlib import Path, PurePosixPath
 from typing import Any, cast
 from uuid import uuid4
 
+from lambdaforge.controlplane.ArchivePolicy import ArchivePolicy, relocated_path
 from lambdaforge.controlplane.ClusterCatalog import ClusterCatalog
 from lambdaforge.controlplane.ClusterProfile import ClusterProfile
 from lambdaforge.controlplane.ClusterStoragePolicy import ClusterStoragePolicy
 from lambdaforge.controlplane.ControlPlaneFactory import ControlPlaneFactory
+from lambdaforge.controlplane.JobArchiveService import ArchivePlan, ArchiveStatus, JobArchiveService
 from lambdaforge.controlplane.jobs import JobHandle, JobRecord, JobState
 from lambdaforge.controlplane.JobStore import JobStore
 from lambdaforge.controlplane.SecretRedactor import SecretRedactor
@@ -48,8 +50,91 @@ class JobService:
         self.catalog = catalog or ClusterCatalog.load()
         self.store = store or JobStore(project=self.catalog.project)
         self.factory = factory or ControlPlaneFactory()
+        self.archives = JobArchiveService(self)
         self._study_projection_cache: dict[str, tuple[str, dict[str, Any]]] = {}
         self._gpu_reservation_preview: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+
+    def archive_policy(self, cluster: str) -> ArchivePolicy | None:
+        """Return the validated archive policy using the pinned cluster catalog."""
+        return self.archives.policy(cluster)
+
+    def configure_archive(self, cluster: str, policy: ArchivePolicy | None) -> Path:
+        """Set or disable the archive policy in the current project catalog."""
+        return self.catalog.set_archive_policy(cluster, policy)
+
+    def archive_job(self, job_id: str, *, dry_run: bool = True) -> ArchivePlan | ArchiveStatus:
+        """Preview or apply the configured archive to an exact Job."""
+        return self.archives.archive(self.store.get(job_id), dry_run=dry_run)
+
+    def archive_status(self, job_id: str) -> ArchiveStatus:
+        """Return the persisted archive placement without probing any provider."""
+        return self.archives.status(self.store.get(job_id))
+
+    def archive_work(self, selector: str, *, dry_run: bool = True) -> ArchivePlan | ArchiveStatus:
+        """Resolve the current Job of a semantic Work or Study and archive that Job."""
+        from lambdaforge.controlplane.WorkService import WorkService
+
+        selected = WorkService(jobs=self, catalog=self.catalog).show(selector)
+        if selected.primary_job_id is None:
+            raise ValueError("The selected Work has no native Job to archive.")
+        return self.archive_job(selected.primary_job_id, dry_run=dry_run)
+
+    def download_job_artifact(
+        self, job_id: str, name: str, destination: str | Path, *,
+        run_id: str | None = None, attempt: int | None = None,
+    ) -> Path:
+        """Download one exact managed Run artifact via the current evidence endpoint."""
+        import tempfile
+
+        from lambdaforge.artifacts.transfers import (
+            LocalEndpointTransport,
+            ProviderEndpointTransport,
+        )
+        from lambdaforge.runtime.CrossProcessFileLock import CrossProcessFileLock
+        from lambdaforge.work.managed import fingerprint
+
+        record = self.store.get(job_id)
+        profile, transport, _ = self.archives.evidence(record)
+        result = self.work_result_view(job_id, view="outputs", run_id=run_id, attempt=attempt)
+        matches = [item for item in result["artifacts"] if item.get("name") == name]
+        if len(matches) != 1 or matches[0]["availability"] != "retained":
+            raise ValueError("Select exactly one retained managed artifact by name.")
+        artifact = matches[0]
+        target = LocalEndpointTransport("controller")
+        path = Path(target.normalize_path(destination))
+        source = ProviderEndpointTransport(
+            profile.name, transport, python=self.evidence_python(record, profile),
+            is_local=profile.transport == "local",
+        )
+        location = artifact["location"]
+        basename = PurePosixPath(location).name
+        expected = (artifact["sha256"], artifact["size_bytes"])
+        with CrossProcessFileLock(
+            path.with_name(f".{path.name}.download.lock"),
+            shared=False, timeout_seconds=5, poll_interval_seconds=0.05,
+        ):
+            target.normalize_path(path)
+            if path.exists():
+                if fingerprint(path, file_name=basename) != expected:
+                    raise ValueError("Download destination contains different content.")
+                return path
+            with tempfile.TemporaryDirectory(prefix=".lf-download-", dir=path.parent) as stage:
+                payload = Path(stage) / basename
+                digest = source.content_hash(location)
+                source.transfer_to(location, target, str(payload), expected_hash=digest)
+                if fingerprint(payload, file_name=basename) != expected:
+                    raise ValueError("Downloaded bytes differ from the native artifact receipt.")
+                target.normalize_path(path)
+                if path.exists():
+                    raise ValueError("Download destination appeared during transfer.")
+                os.rename(payload, path)
+        return path
+
+    def evidence_python(self, record: JobRecord, profile: ClusterProfile) -> str:
+        """Use the archive host interpreter when storage lives on a separate endpoint."""
+        if profile.name != record.cluster:
+            return sys.executable if profile.transport == "local" else profile.python
+        return self._reader_python(record, profile)
 
     @staticmethod
     def _reader_python(record: JobRecord, profile: ClusterProfile) -> str:
@@ -502,20 +587,24 @@ class JobService:
         *,
         refresh: bool = True,
         include_study: bool = True,
+        archive_on_success: bool = True,
     ) -> JobRecord:
         """Load/refresh one native Job without overlapping inventory/provider probes."""
         from lambdaforge.controlplane.ObservationGate import ObservationGate
 
         record = self.store.get(job_id)
-        if not refresh or record.scheduler_id is None or record.state.terminal:
+        if not refresh or record.scheduler_id is None:
             return record
+        if record.state.terminal:
+            return self.archives.observe(record) if archive_on_success else record
         gate_key = (
             f"{record.cluster}:slurm:{job_id}" if record.scheduler == "slurm" else record.cluster
         )
         with ObservationGate(self.store.root, gate_key, scope=job_id) as probe:
             if not probe:
                 return self.store.get(job_id)
-            return self._get_observation(job_id, include_study=include_study)
+            record = self._get_observation(job_id, include_study=include_study)
+        return self.archives.observe(record) if archive_on_success else record
 
     def _get_observation(self, job_id: str, *, include_study: bool) -> JobRecord:
         """Caller owns the short-lived per-project provider probe gate."""
@@ -587,7 +676,10 @@ class JobService:
                     ),
                     source="scheduler",
                 )
-                if state.terminal and state is not JobState.PLANNED:
+                storage = self.catalog.definition(record.cluster).storage
+                if state.terminal and state is not JobState.PLANNED and not (
+                    state is JobState.SUCCEEDED and storage and storage.archive
+                ):
                     metadata: dict[str, Any]
                     try:
                         from lambdaforge.controlplane.StorageService import StorageService
@@ -628,18 +720,26 @@ class JobService:
         state: JobState | str | None = None,
         name: str | None = None,
         refresh: bool = True,
+        archive_on_success: bool = True,
     ) -> tuple[JobRecord, ...]:
         """Return persistent jobs, reconnecting non-terminal scheduler records by default."""
         selected_state = JobState(state) if state is not None else None
         stored = self.store.records()
         if refresh:
-            refreshable = tuple(record for record in stored if not record.state.terminal)
+            refreshable = tuple(
+                record for record in stored
+                if not record.state.terminal
+                or (archive_on_success and self.archives.should_observe(record))
+            )
             refreshed: dict[str, JobRecord] = {}
             with ThreadPoolExecutor(max_workers=min(8, max(1, len(refreshable)))) as executor:
                 futures = {}
                 for record in refreshable:
                     dispatched_at = datetime.now(timezone.utc).isoformat()
-                    futures[executor.submit(self.get, record.job_id)] = (record, dispatched_at)
+                    future = executor.submit(
+                        self.get, record.job_id, archive_on_success=archive_on_success
+                    )
+                    futures[future] = (record, dispatched_at)
                 for future in as_completed(futures):
                     original, dispatched_at = futures[future]
                     try:
@@ -673,6 +773,22 @@ class JobService:
         if record.scheduler_id is None:
             value = record.stdout + record.stderr
             return "\n".join(value.splitlines()[-tail:]) if tail else value
+        if self.archives.placement(record) is not None:
+            _, transport, root = self.archives.evidence(record)
+            names: tuple[str, ...]
+            if record.scheduler == "slurm":
+                root = str(PurePosixPath(root) / "work")
+                names = (f"lambdaforge-{record.scheduler_id}.out",)
+            else:
+                names = ("stdout.log", "stderr.log")
+            parts = []
+            for name in names:
+                path = str(PurePosixPath(root) / name)
+                command = ("tail", "-n", str(tail), path) if tail else ("cat", path)
+                result = transport.run(command, timeout=30)
+                if result.returncode == 0:
+                    parts.append(result.stdout)
+            return "\n".join(parts)
         _profile, _transport, scheduler = self._provider(record)
         return scheduler.logs(record.scheduler_id, tail=tail)
 
@@ -685,7 +801,7 @@ class JobService:
         # Root screens are hidden while this workspace is open. Refresh only this provider Job
         # state, without having get() fetch its Study table a second time.
         record = self.get(job_id, include_study=False)
-        _profile, transport, _scheduler = self._provider(record)
+        _profile, transport, _ = self.archives.evidence(record)
         value = self._load_study_summary(record, transport)
         if value is not None and record.state is JobState.RUNNING:
             value = self._with_legacy_gpu_reservations(record, value)
@@ -752,7 +868,7 @@ class JobService:
         if job_id not in latest.metadata.get("recovery_dependencies", ()):
             raise ValueError("Study telemetry fallback is not owned by this recovery Job.")
         prior = self.get(job_id, refresh=False)
-        _profile, transport, _scheduler = self._provider(prior)
+        _profile, transport, _ = self.archives.evidence(prior)
         value = self._load_study_summary(prior, transport)
         return (
             {
@@ -769,8 +885,8 @@ class JobService:
     def study_actions(self, job_id: str) -> tuple[dict[str, Any], ...]:
         """Read the complete append-only HPO decision history on explicit demand."""
         record = self.get(job_id, refresh=False)
-        _profile, transport, _scheduler = self._provider(record)
-        path = PurePosixPath(record.work_dir).parent / "study" / "controller-history.jsonl"
+        _profile, transport, root = self.archives.evidence(record)
+        path = PurePosixPath(root) / "study" / "controller-history.jsonl"
         actions: list[dict[str, Any]] = []
         page_size = 250
         byte_offset = 0
@@ -797,7 +913,7 @@ class JobService:
     def study_trial(self, job_id: str, trial: int) -> dict[str, Any]:
         """Read only one Trial's parameters and seed table, never epoch history."""
         record = self.get(job_id, refresh=False)
-        _profile, transport, _scheduler = self._provider(record)
+        _profile, transport, _ = self.archives.evidence(record)
         value = self._load_study_summary(record, transport, view="trial", trial=trial)
         if value is None:
             raise KeyError(f"Trial {trial} has no telemetry in Job {job_id}.")
@@ -806,7 +922,7 @@ class JobService:
     def study_trials(self, job_id: str, *, query: str) -> dict[str, Any]:
         """Filter a Trial table on the execution host, including candidate parameters."""
         record = self.get(job_id, refresh=False)
-        _profile, transport, _scheduler = self._provider(record)
+        _profile, transport, _ = self.archives.evidence(record)
         value = self._load_study_summary(record, transport, query=query)
         if value is None:
             raise KeyError(f"Job {job_id} has no Study telemetry.")
@@ -817,7 +933,7 @@ class JobService:
         if view not in {"hpo", "resources", "analysis", "analysis-report", "report-sections"}:
             raise ValueError("Unknown Study panel.")
         record = self.get(job_id, refresh=False)
-        _profile, transport, _scheduler = self._provider(record)
+        _profile, transport, _ = self.archives.evidence(record)
         value = self._load_study_summary(record, transport, view=view)
         if value is None:
             raise KeyError(f"Job {job_id} has no {view} telemetry.")
@@ -901,7 +1017,7 @@ json.dump({"rows":rows,"next_offset":next_offset,"eof":eof},sys.stdout,separator
         if not 10 <= curve_points <= 500:
             raise ValueError("curve_points must be between 10 and 500.")
         record = self.get(job_id, refresh=False)
-        _profile, transport, _scheduler = self._provider(record)
+        _profile, transport, _ = self.archives.evidence(record)
         detail = self._load_study_summary(
             record, transport, view="run", trial=int(run_key.split("-")[1]), run=run_key
         )
@@ -922,7 +1038,7 @@ json.dump({"rows":rows,"next_offset":next_offset,"eof":eof},sys.stdout,separator
             ):
                 raise ValueError("Study Run placement belongs to another provider owner.")
             record = owner
-            _profile, transport, _scheduler = self._provider(owner)
+            _profile, transport, _ = self.archives.evidence(owner)
         log_path = self._owned_study_path(record, selected.get("log_path"))
         run_dir = self._owned_study_path(record, selected.get("run_dir"))
         metric_paths = tuple(
@@ -937,7 +1053,7 @@ json.dump({"rows":rows,"next_offset":next_offset,"eof":eof},sys.stdout,separator
             detail,
             transport,
             job_id=job_id,
-            cluster=record.cluster,
+            cluster=_profile.name,
             run_key=run_key,
             log_path=log_path,
             run_dir=run_dir,
@@ -958,9 +1074,10 @@ json.dump({"rows":rows,"next_offset":next_offset,"eof":eof},sys.stdout,separator
         from lambdaforge.work.checkpoint_policy import checkpoint_payloads
 
         record = self.get(job_id, refresh=False)
-        profile, transport, _scheduler = self._provider(record)
-        allowed = [record.work_dir]
-        if profile.transport == "local":
+        profile, transport, owner_root = self.archives.evidence(record)
+        allowed = [str(PurePosixPath(owner_root) / "work")]
+        archive = self.archives.placement(record)
+        if profile.transport == "local" and archive is None:
             from lambdaforge.work.runner import WorkRunner
 
             source = Path(str(record.metadata.get("source_config_path") or record.config_path))
@@ -985,6 +1102,7 @@ json.dump({"rows":rows,"next_offset":next_offset,"eof":eof},sys.stdout,separator
                     "from lambdaforge.work.checkpoint_policy import checkpoint_payloads",
                     inspect.getsource(checkpoint_payloads),
                 )
+                + "\nfrom pathlib import PurePosixPath\n" + inspect.getsource(relocated_path)
                 + """
 import sys
 owner = Path(sys.argv[1])
@@ -994,9 +1112,11 @@ allowed = request.pop("allowed")
 job_id = request.pop("job_id")
 status = request.pop("job_state")
 operational = request.pop("operational")
+origin = request.pop("archive_source")
 if path.exists():
     result = read_mapping(path, aggregate=True)
-    root = Path(result["execution_dir"])
+    root = Path(relocated_path(result["execution_dir"], origin, str(owner))
+                if origin else result["execution_dir"])
 elif request.get("view") == "dependency" and status not in (
     "succeeded", "failed", "cancelled", "timeout"
 ):
@@ -1039,7 +1159,7 @@ print(json.dumps(page(value, offset), separators=(",", ":")))
 """
             )
         )
-        python = self._reader_python(record, profile)
+        python = self.evidence_python(record, profile)
         for _generation in range(3):
             chunks: list[bytes] = []
             offset, fingerprint = 0, ""
@@ -1053,6 +1173,7 @@ print(json.dumps(page(value, offset), separators=(",", ":")))
                         if options.get("view") == "dependency" else {}
                     ),
                     "allowed": allowed,
+                    "archive_source": archive.source_path if archive else None,
                     "offset": offset,
                     "job_id": job_id,
                     "job_state": record.state.value,
@@ -1068,7 +1189,7 @@ print(json.dumps(page(value, offset), separators=(",", ":")))
                         *ControlPlaneFactory.reader_command(profile, preferred=python),
                         "-c",
                         script,
-                        str(PurePosixPath(record.work_dir).parent),
+                        owner_root,
                         json.dumps(request),
                     ),
                     timeout=30,
@@ -1097,7 +1218,9 @@ print(json.dumps(page(value, offset), separators=(",", ":")))
                     if hashlib.sha256(raw).hexdigest() != fingerprint:
                         raise ValueError("Work result pages differ from their exact generation.")
                     value = json.loads(raw)
-                    value["cluster"] = record.cluster
+                    value["cluster"] = (
+                        profile.name if options.get("view") == "dependency" else record.cluster
+                    )
                     if options.get("view") == "html":
                         for section in value.get("sections", ()):
                             if isinstance(section.get("bundle"), Mapping):
@@ -1265,7 +1388,7 @@ print(json.dumps(page(value, offset), separators=(",", ":")))
             "metrics_truncated": metrics_truncated,
             "artifacts": cls._study_artifacts(persisted, run_dir),
             "paths": {
-                "run_dir": selected.get("run_dir"),
+                "run_dir": str(run_dir) if run_dir is not None else selected.get("run_dir"),
                 "log": str(log_path) if log_path is not None else None,
                 "metrics": [str(value) for value in metric_paths],
                 "result": str(result_path) if result_path is not None else None,
@@ -1342,7 +1465,13 @@ print(json.dumps(page(value, offset), separators=(",", ":")))
 
         from lambdaforge import study_projection
 
-        root = str(PurePosixPath(record.work_dir).parent / "study")
+        archive = self.archives.placement(record)
+        if archive is not None:
+            profile, transport, owner_root = self.archives.evidence(record)
+        else:
+            profile = self.catalog.get(record.cluster)
+            owner_root = str(PurePosixPath(record.work_dir).parent)
+        root = str(PurePosixPath(owner_root) / "study")
         cache_key = f"{record.job_id}:{view}:{trial}:{run}:{query}"
         cached = self._study_projection_cache.get(cache_key)
         # The stdlib reader travels with the controller: old installed workers receive the same
@@ -1362,15 +1491,17 @@ print(json.dumps(page(value, offset), separators=(",", ":")))
                 "separators=(',',':'))\n"
             )
         )
-        profile = self.catalog.get(record.cluster)
-        python = self._reader_python(record, profile)
+        python = self.evidence_python(record, profile)
         prefix: tuple[str, ...] = (python,)
         if profile.transport == "local":
             if os.path.isabs(python) and not Path(python).is_file():
                 prefix = (sys.executable,)
         else:
             assert profile.storage is not None
-            storage = record.metadata.get("provider_storage") or {}
+            storage = (
+                (record.metadata.get("provider_storage") or {})
+                if profile.name == record.cluster else {}
+            )
             state_root = storage.get("state_root", profile.storage.state_root)
             # Read-only argv dispatch: no site GPU wrapper/claim, no shell interpolation of data.
             # A collected historical environment may use the active managed interpreter instead.
@@ -1402,6 +1533,7 @@ exec "$fallback" "$@"
             while True:
                 request = {
                     "view": view,
+                    "archive_source": archive.source_path if archive else None,
                     "trial": trial,
                     "run": run,
                     "query": query,
@@ -1479,8 +1611,8 @@ exec "$fallback" "$@"
     def _owned_study_path(self, record: JobRecord, value: Any) -> PurePosixPath | None:
         if not isinstance(value, str) or not value:
             return None
-        root = PurePosixPath(record.work_dir)
-        path = PurePosixPath(value)
+        root = PurePosixPath(self.archives.relocate(record, record.work_dir))
+        path = PurePosixPath(self.archives.relocate(record, value))
         if not path.is_absolute() or ".." in path.parts:
             raise RuntimeError(f"Unsafe study evidence path for {record.job_id}.")
         try:
@@ -1650,8 +1782,8 @@ exec "$fallback" "$@"
         return [compact[index] for index in sorted(indices)]
 
     def _scientific_result(self, record: JobRecord) -> dict[str, Any] | None:
-        _profile, transport, _scheduler = self._provider(record)
-        exact = str(PurePosixPath(record.work_dir).parent / "result.json")
+        _profile, transport, root = self.archives.evidence(record)
+        exact = str(PurePosixPath(root) / "result.json")
 
         def load(path: str, *, require_job_match: bool) -> dict[str, Any] | None:
             linked = transport.run(("test", "-L", path), timeout=15.0)
@@ -1693,7 +1825,7 @@ exec "$fallback" "$@"
             # directory scan on every live-log refresh while no aggregate result can exist yet.
             return None
 
-        legacy_root = str(PurePosixPath(record.work_dir) / ".lambdaforge" / "runs")
+        legacy_root = str(PurePosixPath(root) / "work" / ".lambdaforge" / "runs")
         discovered = transport.run(
             (
                 "find",
@@ -1879,6 +2011,8 @@ exec "$fallback" "$@"
         for the explicit preview/apply history operation in :class:`WorkService`.
         """
         record = self.get(job_id, refresh=False)
+        if self.archives.status(record).verified:
+            raise ValueError("Job history is the placement index for a verified archive.")
         if self.series_dependents(job_id):
             raise ValueError("Job state is retained by a Study series.")
         if set(self.result_dependents(job_id)) - set(deleting_jobs):
@@ -1907,7 +2041,8 @@ exec "$fallback" "$@"
                     return tuple(
                         record for record in self.store.records() if record.cluster == name
                     )
-                return self._reconcile(cluster=name)
+                records = self._reconcile(cluster=name)
+            return tuple(self.archives.observe(record) for record in records)
 
         with ThreadPoolExecutor(max_workers=min(8, max(1, len(names)))) as executor:
             results = executor.map(probe_cluster, names)
@@ -2278,7 +2413,7 @@ exec "$fallback" "$@"
         state = str(value.get("state", "unknown"))
         return f"[{timestamp}] [{phase}] {state}: {value.get('message', '')}"
 
-    def extension_evidence(self, job_id: str) -> dict[str, Any]:
+    def extension_evidence(self, job_id: str, *, allow_partial: bool = False) -> dict[str, Any]:
         """Inspect fixed evidence on the recorded host, in bounded metadata-only pages.
 
         The reader is supplied by this controller; an old immutable scientific environment
@@ -2288,54 +2423,93 @@ exec "$fallback" "$@"
         import base64
 
         from lambdaforge.work.extension_evidence import (
+            _approved_recovery_codes,
             inspect_extension_execution,
             read_extension_configuration,
+            recovery_code_cohort,
         )
         from lambdaforge.work.result_projection import page
 
         record = self.get(job_id, refresh=False)
-        if record.state.value != "succeeded" or record.metadata.get("fleet"):
+        partial = allow_partial and record.state.value in {"failed", "cancelled", "timeout"}
+        if (record.state.value != "succeeded" and not partial) or record.metadata.get("fleet"):
             raise ValueError(
                 "Extension requires a successful non-Fleet native Job; use retry first."
             )
-        profile, transport, _ = self._provider(record)
-        python = self._reader_python(record, profile)
-        owner_id = str(record.metadata.get("recovery_owner_job") or job_id)
-        owner = self.get(owner_id, refresh=False)
-        allowed = [owner.work_dir]
-        if profile.transport == "local" and self.store.project is not None:
+        if partial:
+            self._verify_recovery_provider(record)
+        profile, transport, owner_root = self.archives.evidence(record)
+        archive = self.archives.placement(record)
+        python = self.evidence_python(record, profile)
+        owner, recovery = self._extension_execution_owner(record)
+        allowed = [self.archives.relocate(record, owner.work_dir)]
+        if archive is None and profile.transport == "local" and self.store.project is not None:
             allowed.append(str(self.store.project.root / ".lambdaforge/runs"))
+        pointer = PurePosixPath(owner_root) / "result.json"
+        if owner.job_id != record.job_id and (
+            not pointer.is_absolute() or ".." in pointer.parts
+            or pointer.parent.name != record.job_id
+            or PurePosixPath(record.work_dir).name != "work"
+        ):
+            raise ValueError("Unsafe extension recovery Job result location.")
         script = (
             "from __future__ import annotations\n"
             "import sys,json,hashlib\nfrom typing import Any,Mapping\nfrom pathlib import Path\n"
+            + "from pathlib import PurePosixPath\n"
+            + inspect.getsource(relocated_path)
+            + "\n"
             + inspect.getsource(read_extension_configuration)
+            + "\n"
+            + inspect.getsource(recovery_code_cohort)
+            + "\n"
+            + inspect.getsource(_approved_recovery_codes)
             + "\n"
             + inspect.getsource(inspect_extension_execution)
             + "\n"
             + inspect.getsource(page)
             + "\nrequest=json.loads(sys.argv[1])\n"
             "from lambdaforge.work.recovery import read_owned_json\n"
-            "pointer=read_owned_json(Path(request['owner'])/'result.json')\n"
-            "root=Path(pointer['execution_dir'])\n"
-            "if root.resolve()!=root or not any(\n"
+            "path=Path(request['result_path'])\n"
+            "if path.resolve()!=path:\n"
+            " raise ValueError('Unsafe extension Job result path')\n"
+            "if path.exists() or path.is_symlink() or not request['recovery']:\n"
+            " result=read_owned_json(path)\n"
+            " root=Path(result['execution_dir'])\n"
+            " if request['recovery'] and (result.get('execution_id')!=root.name"
+            " or request['status']=='succeeded' and result.get('status')!='succeeded'):\n"
+            "  raise ValueError('Retry result does not attest its completed Execution')\n"
+            "else:\n"
+            " root=Path(request['recovery'])\n"
+            "original=None\n"
+            "if request['archive_source'] is not None:\n"
+            " original=str(root)\n"
+            " root=Path(relocated_path(original,request['archive_source'],str(path.parent)))\n"
+            " if str(root)==original: raise ValueError('Unowned archived Execution')\n"
+            "if (request['recovery'] and root!=Path(request['recovery'])) or"
+            " not root.is_absolute() or root.resolve()!=root or not any(\n"
             " root.is_relative_to(Path(p)) for p in request['allowed']):\n"
             " raise ValueError('Extension evidence escaped native provider ownership')\n"
-            "value=inspect_extension_execution(str(root), request['execution_job'])\n"
+            "value=inspect_extension_execution(str(root), request['execution_job'],"
+            "allow_partial=request['allow_partial'],original_directory=original)\n"
             "print(json.dumps(page(value,request['offset']),separators=(',',':')))\n"
         )
         chunks: list[bytes] = []
         offset, digest = 0, None
         while True:
             request = {
-                "owner": str(PurePosixPath(owner.work_dir).parent),
+                "result_path": str(pointer),
+                "archive_source": archive.source_path if archive else None,
+                "recovery": recovery,
+                "status": record.state.value,
                 "allowed": allowed,
-                "execution_job": owner_id,
+                "execution_job": owner.job_id,
+                "allow_partial": partial,
                 "offset": offset,
             }
             assert profile.storage is not None
             environment = (
                 "env",
-                f"LAMBDAFORGE_CLUSTER={record.cluster}",
+                f"LAMBDAFORGE_CLUSTER={profile.name}",
                 "LAMBDAFORGE_DATASET_REGISTRY="
                 + str(PurePosixPath(profile.storage.state_root) / "datasets.json"),
                 f"LAMBDAFORGE_DATASET_ROOT={profile.storage.dataset_root or ''}",
@@ -2377,6 +2551,26 @@ exec "$fallback" "$@"
                 if hashlib.sha256(raw).hexdigest() != digest:
                     raise ValueError("Extension evidence page checksum differs.")
                 return cast(dict[str, Any], json.loads(raw))
+
+    def _extension_execution_owner(self, record: JobRecord) -> tuple[JobRecord, str | None]:
+        """Resolve the recorded recovery reference without searching sibling workspaces."""
+        owner_id = record.metadata.get("recovery_owner_job")
+        if owner_id is None or owner_id == record.job_id:
+            return record, None
+        dependencies = record.metadata.get("recovery_dependencies")
+        if (
+            not isinstance(owner_id, str)
+            or not isinstance(dependencies, (list, tuple))
+            or owner_id not in dependencies
+        ):
+            raise ValueError("Extension recovery is missing its exact native Job dependency.")
+        recovery = record.metadata.get("recovery_execution_dir")
+        if not isinstance(recovery, str) or not recovery:
+            raise ValueError("Extension recovery is missing its exact native Execution path.")
+        owner = self.get(owner_id, refresh=False)
+        if owner.cluster != record.cluster:
+            raise ValueError("Extension recovery Execution belongs to another cluster.")
+        return owner, recovery
 
     def retry_preview(self, job_id: str, *, config: str | Path | None = None) -> dict[str, Any]:
         """Read a bounded recovery plan on its execution host; never copy scientific bytes."""
@@ -3040,6 +3234,7 @@ json.dump(out,sys.stdout)
                     {"pinned_scientific_identity": previous.metadata["pinned_scientific_identity"]}
                     if previous.metadata.get("study_extension")
                     and previous.metadata.get("pinned_scientific_identity")
+                    and not accept_code_change
                     else {}
                 ),
             }

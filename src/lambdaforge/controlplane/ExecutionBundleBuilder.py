@@ -302,6 +302,12 @@ class ExecutionBundleBuilder:
             builder.validate_framework_dependency(
                 consumer_wheel, LambdaForgeVersion.CURRENT, project_root=consumer
             )
+            deps_dir = consumer / ".dependencies"
+            if deps_dir.is_dir():
+                for dep_wheel in sorted(deps_dir.glob("*.whl")):
+                    if dep_wheel.name.lower().startswith("lambdaforge-"):
+                        continue
+                    wheels.append(dep_wheel)
             wheels.append(consumer_wheel)
         descriptors: list[dict[str, Any]] = []
         for wheel in wheels:

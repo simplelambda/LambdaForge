@@ -423,7 +423,8 @@ def sequential_recovery_preview(path: Path, *, controller_lock: Any = None) -> d
 
 
 def validate_execution(
-    path: Path, *, seed_stream: Any = None, controller_lock: Any = None
+    path: Path, *, seed_stream: Any = None, controller_lock: Any = None,
+    original_path: Path | None = None,
 ) -> dict[str, Any]:
     """Validate an exact execution directory, never a guessed latest sibling."""
     if not path.is_absolute() or path.is_symlink() or path.resolve() != path:
@@ -435,7 +436,11 @@ def validate_execution(
     manifest = read_owned_json(path / "execution.json")
     from lambdaforge.work.staged_input_identity import original_file_bindings
 
-    manifest = {**manifest, "recovery_file_bindings": original_file_bindings(path)}
+    manifest = {
+        **manifest,
+        "recovery_file_bindings": original_file_bindings(path, original_path=original_path)
+        if original_path is not None else original_file_bindings(path),
+    }
     if single_execution(manifest) or len(manifest.get("study_designs", [])) == 1:
         manifest["recovery_parameters"] = read_owned_json(path / "configuration.json").get(
             "with", {}
@@ -536,7 +541,9 @@ def validate_execution(
             "parallel/composed Studies cannot be recovered."
         )
     if designs[0].get("type") in {"repeated", "sweep"}:
-        fixed_inventory(path, manifest=manifest, seed_stream=seed_stream)
+        fixed_inventory(
+            path, manifest=manifest, seed_stream=seed_stream, original_path=original_path
+        )
         return manifest
     if designs[0].get("type") != "adaptive":
         raise ValueError("Unsupported persisted Study design for recovery.")
@@ -632,13 +639,22 @@ def fixed_requirements(
 
 
 def fixed_inventory(
-    path: Path, *, manifest: Mapping[str, Any] | None = None, seed_stream: Any = None
+    path: Path, *, manifest: Mapping[str, Any] | None = None, seed_stream: Any = None,
+    original_path: Path | None = None,
 ) -> dict[str, Any]:
     """Read only owned design/Attempt metadata, never artifact or checkpoint bytes.
 
     Terminal execution results are a reference index, not the authority for latest outcomes:
     a controller can die after a worker publishes its next Attempt but before aggregation.
     """
+    origin = original_path or path
+
+    def physical_dir(reference: Any) -> Path:
+        saved = Path(str(reference))
+        if ".." in saved.parts or not saved.is_relative_to(origin / "runs"):
+            raise ValueError("Recovery Run directory is outside its original ownership.")
+        return path / saved.relative_to(origin)
+
     manifest = manifest or read_owned_json(path / "execution.json")
     single = single_execution(manifest)
     design = {"type": "single"} if single else manifest["study_designs"][0]
@@ -682,7 +698,7 @@ def fixed_inventory(
         if match is None:
             raise ValueError("Invalid fixed checkpoint ownership record.")
         checkpoint = read_owned_json(record)
-        directory = Path(str(checkpoint.get("run_dir", "")))
+        directory = physical_dir(checkpoint.get("run_dir", ""))
         if not directory.is_relative_to(path / "runs") or directory.resolve() != directory:
             raise ValueError("Recovery checkpoint ownership is outside the execution.")
         interrupted_cells[str(directory)] = (
@@ -716,7 +732,7 @@ def fixed_inventory(
                     or result.get("run_id") != run_root.name
                     or result.get("attempt_number") != number
                     or result.get("attempt_id") != directory.name
-                    or result.get("run_dir") != str(directory)
+                    or result.get("run_dir") != str(origin / directory.relative_to(path))
                     or result.get("status")
                     not in {"succeeded", "failed", "cancelled", "timeout", "interrupted"}
                 ):
@@ -753,7 +769,7 @@ def fixed_inventory(
                     or request.get("run_id") != run_root.name
                     or request.get("attempt_number") != number
                     or request.get("attempt_id") != directory.name
-                    or request.get("run_dir") != str(directory)
+                    or request.get("run_dir") != str(origin / directory.relative_to(path))
                 ):
                     raise ValueError("Interrupted Attempt request identity is corrupt.")
                 interrupted_key = (
@@ -787,7 +803,7 @@ def fixed_inventory(
         if result.get("execution_id") != path.name:
             raise ValueError("Recovery aggregate belongs to another execution.")
         for reference in result.get("runs", []):
-            directory = Path(str(reference["run_dir"]))
+            directory = physical_dir(reference["run_dir"])
             if not directory.is_relative_to(runs_root) or directory.resolve() != directory:
                 raise ValueError("Recovery Run result is outside its owned execution.")
             read_owned_json(directory / "result.json")

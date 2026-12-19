@@ -11,6 +11,20 @@ metadata empaquetada.
 
 ### Añadido
 
+- Archivado opcional de Jobs en un montaje o perfil de almacenamiento separado, con copia
+  o movimiento verificados y acceso a resultados, artefactos, exportación y extensión de Studies fijos.
+
+- Las extensiones de sweeps fijos admiten valores JSON estructurados y pueden
+  reutilizar evidencia publicada por un retry exitoso aunque falte el resultado del Job original.
+- La revisión Git de un proyecto anidado ignora cambios externos al proyecto. Las extensiones
+  conservan y analizan por separado las cohortes de código de retries nativos aprobados.
+
+- Las extensiones de Studies fijos exponen contratos Python tipados y HTTP autenticados,
+  aprobaciones separadas de código y operación, y diagnósticos por campo. Un origen
+  terminal parcial conserva sus Runs correctos sin relanzar las celdas incompletas.
+  La colección portable se importa como una sola serie de lectura con Runs, Attempts,
+  métricas, curvas y artefactos nativos.
+
 - Reconciliación con vista previa de reservas GPU huérfanas. El borrado concilia las reservas
   verificadas antes de destruir su evidencia; el estado del Study identifica el bloqueo si el
   coordinador sigue activo sin Runs.

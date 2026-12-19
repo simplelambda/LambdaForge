@@ -7,7 +7,7 @@ import os
 import platform
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
@@ -39,29 +39,15 @@ def code_review_pin(project: ProjectContext) -> str:
             raise ValueError("Unsafe or altered native extension configuration snapshot.")
         ignored.add(path.resolve())
     digest = hashlib.sha256()
-    try:
-        root = Path(os.fsdecode(_git(project.root, "rev-parse", "--show-toplevel")).strip())
-    except (OSError, subprocess.SubprocessError):
-        root = None
+    root = _git_root(project)
     total = 0
     if root is not None:
-        if _git(root, "submodule", "status", "--recursive").strip():
+        scope = _project_pathspec(root, project)
+        if _has_submodules(root, project):
             raise ValueError("Extension review cannot pin submodule source trees.")
         digest.update(_git(root, "rev-parse", "HEAD"))
-        digest.update(_git(root, "diff", "--binary", "HEAD"))
-        for name in sorted(filter(None, _git(
-            root, "ls-files", "--others", "--exclude-standard", "-z"
-        ).split(b"\0"))):
-            path = root / os.fsdecode(name)
-            if path in ignored:
-                continue
-            if path.resolve() != path or not path.is_file() or path.stat().st_size > 16 * 1024**2:
-                raise ValueError(
-                    "Untracked review inputs are unsafe/oversized; ignore outputs in Git."
-                )
-            total += path.stat().st_size
-            if total > 64 * 1024**2:
-                raise ValueError("Review source metadata exceeds 64 MiB; keep data outside source.")
+        digest.update(_git(root, "diff", "--binary", "HEAD", "--", scope))
+        for name, path in _untracked_inputs(root, scope, ignored=ignored):
             digest.update(name)
             digest.update(path.read_bytes())
     else:
@@ -111,7 +97,7 @@ def review_extension_code(
     except ValueError as error:
         return {
             "kind": "revisioned-current", "origin": plain(origin),
-            "current": CodeIdentity.capture(project.root).to_dict(), "review_pin": pin,
+            "current": _review_code_identity(project), "review_pin": pin,
             "equivalent": False, "reason": str(error),
             "warning": "New code/runtime cohort: old Runs remain unchanged; "
                        "cross-cohort statistical pooling is disabled.",
@@ -128,6 +114,75 @@ def _git(root: Path, *arguments: str) -> bytes:
     return result.stdout
 
 
+def _git_root(project: ProjectContext) -> Path | None:
+    try:
+        raw = _git(project.root, "rev-parse", "--show-toplevel")
+        return Path(os.fsdecode(raw).rstrip("\n")).resolve()
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _project_pathspec(root: Path, project: ProjectContext) -> str:
+    """Git expects a repo-relative path; a literal pathspec cannot match siblings."""
+    relative = project.root.relative_to(root).as_posix()
+    return "." if relative == "." else f":(top,literal){relative}"
+
+
+def _has_submodules(root: Path, project: ProjectContext) -> bool:
+    """Check whether any Git submodule overlaps the project tree without magic pathspecs."""
+    raw = _git(root, "submodule", "status", "--recursive")
+    if not raw.strip():
+        return False
+    relative = project.root.relative_to(root).as_posix()
+    if relative == ".":
+        return True
+    prefix = relative.rstrip("/") + "/"
+    for line in os.fsdecode(raw).splitlines():
+        parts = line.strip().split()
+        if len(parts) < 2:
+            continue
+        sub = parts[1].strip("/")
+        if sub == relative or sub.startswith(prefix) or relative.startswith(sub + "/"):
+            return True
+    return False
+
+
+def _untracked_inputs(
+    root: Path, scope: str, *, ignored: set[Path] | None = None
+) -> Iterable[tuple[bytes, Path]]:
+    total = 0
+    names = _git(root, "ls-files", "--others", "--exclude-standard", "-z", "--", scope)
+    for name in sorted(filter(None, names.split(b"\0"))):
+        path = root / os.fsdecode(name)
+        if ignored and path in ignored:
+            continue
+        if path.resolve() != path or not path.is_file() or path.stat().st_size > 16 * 1024**2:
+            raise ValueError("Untracked review inputs are unsafe/oversized; ignore outputs in Git.")
+        total += path.stat().st_size
+        if total > 64 * 1024**2:
+            raise ValueError("Review source metadata exceeds 64 MiB; keep data outside source.")
+        yield name, path
+
+
+def _review_code_identity(project: ProjectContext) -> dict[str, Any]:
+    """Scope review only; the worker's global CodeIdentity/Run fingerprints are unchanged."""
+    root = _git_root(project)
+    if root is None or root == project.root:
+        return CodeIdentity.capture(project.root).to_dict()
+    scope = _project_pathspec(root, project)
+    revision = _git(root, "rev-parse", "HEAD").decode().strip()
+    diff = _git(root, "diff", "--binary", "HEAD", "--", scope)
+    digest = hashlib.sha256(diff)
+    dirty = bool(diff)
+    for name, path in _untracked_inputs(root, scope):
+        dirty = True
+        digest.update(name)
+        digest.update(path.read_bytes())
+    return CodeIdentity(
+        "git", revision, dirty, "sha256:" + digest.hexdigest() if dirty else None
+    ).to_dict()
+
+
 def verify_code(
     origin: Mapping[str, Any], project: ProjectContext, selected_yaml: Path
 ) -> dict[str, Any]:
@@ -136,7 +191,13 @@ def verify_code(
     An acknowledgement does not waive this check. An arbitrary dirty origin cannot be
     reconstructed after editing; distribution identity requires actual source digests.
     """
-    current = CodeIdentity.capture(project.root).to_dict()
+    if (
+        selected_yaml.resolve() != selected_yaml
+        or not selected_yaml.is_relative_to(project.root)
+        or selected_yaml.suffix.lower() not in {".yaml", ".yml"}
+    ):
+        raise ValueError("The authorized scientific YAML must belong to the original Git project.")
+    current = _review_code_identity(project)
     provider = origin.get("provider")
     if provider not in {"git", "distribution"}:
         raise ValueError(
@@ -156,17 +217,15 @@ def verify_code(
             "Changed/unverifiable executable code or dirty origin: extension cannot reuse "
             "evidence. Human acknowledgement is not a code-equivalence proof."
         )
-    root = Path(os.fsdecode(_git(project.root, "rev-parse", "--show-toplevel")).strip()).resolve()
-    if not selected_yaml.is_relative_to(root) or selected_yaml.suffix.lower() not in {
-        ".yaml",
-        ".yml",
-    }:
-        raise ValueError("The authorized scientific YAML must belong to the original Git project.")
+    root = _git_root(project)
+    if root is None:
+        raise ValueError("Git project disappeared while verifying extension code.")
+    scope = _project_pathspec(root, project)
     changed = {
         os.fsdecode(item)
         for item in (
-            _git(root, "diff", "--name-only", "-z", "HEAD")
-            + _git(root, "ls-files", "--others", "--exclude-standard", "-z")
+            _git(root, "diff", "--name-only", "-z", "HEAD", "--", scope)
+            + _git(root, "ls-files", "--others", "--exclude-standard", "-z", "--", scope)
         ).split(b"\0")
         if item
     }
@@ -185,8 +244,6 @@ def verify_code(
             or path.stat().st_size > 1024**2
         ):
             raise ValueError("Unsafe or missing native extension configuration snapshot.")
-        import hashlib
-
         if hashlib.sha256(path.read_bytes()).hexdigest() != snapshot["sha256"]:
             raise ValueError("Native extension configuration snapshot was altered.")
         changed.discard(path.relative_to(root).as_posix())
@@ -196,7 +253,7 @@ def verify_code(
             "Executable/dependency changes or additional unknown Git changes prevent extension. "
             "Only the selected scientific YAML may differ from the clean origin HEAD."
         )
-    if _git(root, "submodule", "status", "--recursive").strip():
+    if _has_submodules(root, project):
         raise ValueError("Submodule code equivalence requires a declared extension proof.")
     return {
         "kind": "authorized-yaml-only",

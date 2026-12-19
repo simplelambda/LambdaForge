@@ -170,7 +170,9 @@ class JobStore:
             raise FileNotFoundError(f"Job {job_id!r} is not in the current project.")
         return record
 
-    def merge_metadata(self, job_id: str, changes: Mapping[str, Any]) -> JobRecord:
+    def merge_metadata(
+        self, job_id: str, changes: Mapping[str, Any], *, durable: bool = False
+    ) -> JobRecord:
         """Merge operational annotations without overwriting a concurrent lifecycle/probe."""
         self.get(job_id)
         path = self._record_path(job_id)
@@ -180,6 +182,12 @@ class JobStore:
             current = self.get(job_id)
             updated = current.with_updates(metadata={**current.metadata, **changes})
             self._atomic_write(path, updated)
+            if durable and os.name == "posix":
+                fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
             return updated
 
     @staticmethod

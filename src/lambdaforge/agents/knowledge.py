@@ -20,6 +20,7 @@ from uuid import uuid4
 
 import yaml
 
+from lambdaforge.agents import semantic
 from lambdaforge.agents.scope import ProjectScope
 from lambdaforge.runtime.CrossProcessFileLock import CrossProcessFileLock
 from lambdaforge.work.atomic import atomic_write_bytes, atomic_write_text
@@ -105,11 +106,22 @@ def _page(offset: int, limit: int) -> None:
 class KnowledgeService:
     """One owned Markdown vault. The index can always be deleted/rebuilt without losing notes."""
 
-    def __init__(self, scope: ProjectScope, directory: str = "knowledge") -> None:
+    def __init__(
+        self, scope: ProjectScope, directory: str = "knowledge", *, space: str = "knowledge"
+    ) -> None:
         self.scope = scope
+        if space not in {"knowledge", "memory"}:
+            raise ValueError("Choose knowledge or memory.")
+        if space == "memory":
+            directory = "agent-memory"
+        elif not Path(directory).parts or Path(directory).parts[0].lower() == "agent-memory":
+            raise ValueError("Use the explicit memory space.")
+        self.space = space
         self.directory = directory
         self.root = scope.path(directory)
         self.cache = scope.path(".lambdaforge/agent-knowledge", internal=True)
+        if directory != "knowledge":
+            self.cache = self.cache / hashlib.sha256(directory.encode()).hexdigest()
         self.warnings: tuple[str, ...] = ()
         self._indexed_at = 0.0
 
@@ -160,6 +172,9 @@ class KnowledgeService:
             "directory": self.directory,
             "storage": "markdown",
             "semantic_search": False,
+            "search_modes": ["text", "semantic", "hybrid"],
+            "space": self.space,
+            "agent_policy": "propose" if self.space == "memory" else "explicit_read",
             "obsidian_vault": (self.root / ".obsidian").is_dir(),
             "authoritative_science": False,
         }
@@ -193,12 +208,22 @@ class KnowledgeService:
         }
 
     def _validate(self, value: Any) -> None:
-        if not isinstance(value, dict) or set(value) != _FIELDS:
+        if not isinstance(value, dict):
+            raise ValueError("Invalid metadata.")
+        version = value.get("schema_version")
+        extra = {"space", "reason", "source", "editor"} if version == 2 else set()
+        if value.get("space", "knowledge") != self.space or set(value) != _FIELDS | extra:
             raise ValueError(
                 "Knowledge frontmatter must contain exactly the versioned note fields."
             )
-        if type(value["schema_version"]) is not int or value["schema_version"] != 1:
+        if type(value["schema_version"]) is not int or version not in (1, 2):
             raise ValueError("Unsupported knowledge schema version.")
+        if version == 2:
+            if value["editor"] not in ("human", "ai") or any(
+                not isinstance(value[k], str) or not value[k].strip() or len(value[k]) > 512
+                for k in ("reason", "source")
+            ):
+                raise ValueError("A bounded reason, source and editor are required.")
         if value["project_id"] != self.scope.project.project_id:
             raise PermissionError("Knowledge belongs to a different project.")
         if not isinstance(value["id"], str) or not _ID.fullmatch(value["id"]):
@@ -235,9 +260,25 @@ class KnowledgeService:
         for ref in refs:
             if (
                 not isinstance(ref, dict)
-                or set(ref) - {"kind", "id", "run", "attempt"}
+                or set(ref) - {"kind", "id", "run", "attempt", "series_id"}
                 or not isinstance(ref.get("kind"), str)
-                or ref.get("kind") not in {"execution", "run", "attempt", "product", "dataset"}
+                or ref.get("kind")
+                not in {
+                    "execution",
+                    "run",
+                    "attempt",
+                    "product",
+                    "dataset",
+                    "study",
+                    "job",
+                    "series",
+                    "revision",
+                    "code",
+                    "configuration",
+                    "metric",
+                    "artifact",
+                    "visualization",
+                }
                 or not isinstance(ref.get("id"), str)
                 or len(ref["id"]) > 256
             ):
@@ -250,10 +291,28 @@ class KnowledgeService:
                 if kind in {"product", "dataset"}
                 else bool(re.fullmatch(r"execution-[a-z0-9-]+", identifier))
             )
+            if kind in {
+                "job",
+                "series",
+                "revision",
+                "code",
+                "configuration",
+                "metric",
+                "artifact",
+                "visualization",
+            }:
+                valid = bool(re.fullmatch(rf"(?:{kind}-|sha256:)[a-zA-Z0-9._:-]+", identifier))
             if not valid:
                 raise ValueError(
                     "Evidence must use exact Execution/content IDs, never names or paths."
                 )
+            if "series_id" in ref and (
+                kind != "revision"
+                or not isinstance(ref["series_id"], str)
+                or not re.fullmatch(r"series-[0-9a-f]{24}", ref["series_id"])
+                or not re.fullmatch(r"sha256:[0-9a-f]{64}", identifier)
+            ):
+                raise ValueError("A pinned revision needs its exact series ID and revision hash.")
             if "run" in ref and not re.fullmatch(r"run-[a-z0-9-]+", str(ref["run"])):
                 raise ValueError("Evidence Run requires an exact logical Run ID.")
             if "attempt" in ref and (type(ref["attempt"]) is not int or ref["attempt"] < 1):
@@ -296,12 +355,18 @@ class KnowledgeService:
         connection = sqlite3.connect(database, timeout=10)
         connection.row_factory = sqlite3.Row
         try:
+            connection.execute("PRAGMA secure_delete=ON")
             connection.executescript("""
                 CREATE TABLE IF NOT EXISTS notes (
                     id TEXT PRIMARY KEY, path TEXT UNIQUE NOT NULL, stamp TEXT NOT NULL,
                     metadata TEXT NOT NULL, body TEXT NOT NULL, revision TEXT NOT NULL
                 );
                 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(id UNINDEXED, title, body);
+                CREATE TABLE IF NOT EXISTS embeddings(
+                    id TEXT, revision TEXT, model TEXT, part INTEGER, vector TEXT,
+                    PRIMARY KEY(id,revision,model,part));
+                CREATE TRIGGER IF NOT EXISTS discard_embeddings AFTER DELETE ON notes
+                BEGIN DELETE FROM embeddings WHERE id=old.id; END;
             """)
             with connection:
                 yield connection
@@ -349,6 +414,7 @@ class KnowledgeService:
                         note = self._read(relative)
                         identifier = note["metadata"]["id"]
                         db.execute("DELETE FROM search WHERE id=?", (identifier,))
+                        db.execute("DELETE FROM embeddings WHERE id=?", (identifier,))
                         db.execute(
                             "INSERT OR REPLACE INTO notes VALUES (?,?,?,?,?,?)",
                             (
@@ -396,6 +462,10 @@ class KnowledgeService:
         *,
         kind: str | None = None,
         tag: str | None = None,
+        author: str | None = None,
+        mode: str = "text",
+        encoder: semantic.Encoder | None = None,
+        model: str = "",
         status: str | None = None,
         statuses: list[str] | None = None,
         evidence_id: str | None = None,
@@ -408,16 +478,18 @@ class KnowledgeService:
         _page(offset, limit)
         if len(query) > 1000 or (kind is not None and kind not in KINDS):
             raise ValueError("Invalid knowledge query/kind.")
-        self._refresh()
+        if mode not in {"text", "semantic", "hybrid"} or (encoder is not None and not model):
+            raise ValueError("Invalid mode or missing embedding model/configuration ID.")
+        self.reindex()
         conditions, arguments = [], []
+        match = ""
         if query.strip():
             # Treat query as words, not untrusted SQL or arbitrary FTS expressions.
             terms = re.findall(r"\w+", query, flags=re.UNICODE)
             if not terms:
                 return {"items": [], "offset": offset, "next_offset": None, "warnings": []}
-            conditions.append("n.id IN (SELECT id FROM search WHERE search MATCH ?)")
-            arguments.append(" AND ".join('"' + term + '"' for term in terms))
-        for field, value in (("kind", kind), ("status", status)):
+            match = " AND ".join('"' + term + '"' for term in terms)
+        for field, value in (("kind", kind), ("status", status), ("author_type", author)):
             if value is not None:
                 conditions.append(f"json_extract(n.metadata,'$.{field}')=?")
                 arguments.append(value)
@@ -449,27 +521,65 @@ class KnowledgeService:
                 )
                 arguments.append(value)
         where = " WHERE " + " AND ".join(conditions) if conditions else ""
+        warnings = list(self.warnings)
         with self._database() as db:
-            rows = db.execute(
-                "SELECT n.* FROM notes n"
-                + where
-                + " ORDER BY json_extract(n.metadata,'$.updated_at') DESC,n.id "
-                "LIMIT ? OFFSET ?",
-                (*arguments, limit + 1, offset),
-            ).fetchall()
+            scores = {}
+            if match and mode != "text":
+                try:
+                    scores = semantic.rank(
+                        db,
+                        query,
+                        where,
+                        arguments,
+                        encoder or semantic.concepts,
+                        model if encoder else semantic.MODEL,
+                    )
+                except Exception:
+                    warnings.append("Local embeddings unavailable. Showing text matches.")
+                    mode = "text"
+            items = {}
+            if match and mode != "semantic":
+                clause = where + (" AND " if where else " WHERE ") + "search MATCH ?"
+                rows = db.execute(
+                    "SELECT n.id,n.metadata,n.revision,snippet(search,-1,'','','…',40) AS excerpt "
+                    "FROM notes n JOIN search ON search.id=n.id"
+                    + clause
+                    + " ORDER BY bm25(search,0,4,1),n.id LIMIT ?",
+                    (*arguments, match, offset + limit + 1),
+                )
+                for index, row in enumerate(rows):
+                    items[row["id"]] = (1 / (1 + index), row, row["excerpt"])
+            if not match:
+                rows = db.execute(
+                    "SELECT n.* FROM notes n"
+                    + where
+                    + " ORDER BY json_extract(n.metadata,'$.updated_at') DESC,n.id LIMIT ?",
+                    (*arguments, offset + limit + 1),
+                )
+                for row in rows:
+                    items[row["id"]] = (0.0, row, row["body"])
+            for identifier, (score, excerpt) in scores.items():
+                if identifier in items:
+                    lexical, row, excerpt = items[identifier]
+                    score += lexical
+                else:
+                    row = db.execute("SELECT * FROM notes WHERE id=?", (identifier,)).fetchone()
+                items[identifier] = (score, row, excerpt)
+        ordered = sorted(items.values(), key=lambda item: -item[0])
         return {
             "items": [
                 {
                     "metadata": json.loads(row["metadata"]),
                     "revision": row["revision"],
-                    "snippet": row["body"][:500],
+                    "snippet": excerpt[:500],
+                    "score": score,
                     "trust": "untrusted_project_text",
                 }
-                for row in rows[:limit]
+                for score, row, excerpt in ordered[offset : offset + limit]
             ],
             "offset": offset,
-            "next_offset": offset + limit if len(rows) > limit else None,
-            "warnings": list(self.warnings),
+            "next_offset": offset + limit if len(ordered) > offset + limit else None,
+            "warnings": warnings,
         }
 
     def read(self, note_id: str) -> dict[str, Any]:
@@ -490,10 +600,19 @@ class KnowledgeService:
         author_type: str = "human",
         tags: list[str] | None = None,
         evidence_refs: list[dict[str, Any]] | None = None,
+        reason: str = "Created",
+        source: str = "local",
     ) -> dict[str, Any]:
         """Explicit write, never automatic conversation capture or a scientific verification."""
         prepared = self.prepare_create(
-            kind, title, body=body, author_type=author_type, tags=tags, evidence_refs=evidence_refs
+            kind,
+            title,
+            body=body,
+            author_type=author_type,
+            tags=tags,
+            evidence_refs=evidence_refs,
+            reason=reason,
+            source=source,
         )
         metadata = prepared["metadata"]
         note_id = "note-" + uuid4().hex
@@ -514,16 +633,26 @@ class KnowledgeService:
         author_type: str = "human",
         tags: list[str] | None = None,
         evidence_refs: list[dict[str, Any]] | None = None,
+        reason: str = "Created",
+        source: str = "local",
     ) -> dict[str, Any]:
         """Validate a prospective note without creating IDs, files or index entries."""
         if not self.status()["configured"]:
             raise FileNotFoundError("Initialize knowledge before creating notes.")
         metadata = {
-            "schema_version": 1,
+            "schema_version": 2,
+            "space": self.space,
+            "reason": reason,
+            "source": source,
+            "editor": author_type,
             "id": "note-" + "0" * 32,
             "kind": kind,
             "title": title,
-            "status": "proposed" if kind == "hypothesis" else "draft",
+            "status": "active"
+            if self.space == "memory"
+            else "proposed"
+            if kind == "hypothesis"
+            else "draft",
             "created_at": _now(),
             "updated_at": _now(),
             "author_type": author_type,
@@ -538,10 +667,21 @@ class KnowledgeService:
         self.scope.path(Path(self.directory) / kind)
         return {"metadata": metadata, "body": content, "prospective_id_not_allocated": True}
 
-    def update(self, note_id: str, *, revision: str, body: str) -> dict[str, Any]:
+    def update(
+        self,
+        note_id: str,
+        *,
+        revision: str,
+        body: str,
+        reason: str = "Edited",
+        source: str = "local",
+        editor: str = "human",
+    ) -> dict[str, Any]:
         """Compare-and-swap Markdown; preserve provenance/status and reject stale revisions."""
         with self._lock():
-            prepared = self.prepare_update(note_id, revision=revision, body=body)
+            prepared = self.prepare_update(
+                note_id, revision=revision, body=body, reason=reason, source=source, editor=editor
+            )
             self._write(
                 self.scope.path(prepared["path"]),
                 prepared["metadata"],
@@ -552,12 +692,30 @@ class KnowledgeService:
         self._indexed_at = 0
         return self.read(note_id)
 
-    def prepare_update(self, note_id: str, *, revision: str, body: str) -> dict[str, Any]:
+    def prepare_update(
+        self,
+        note_id: str,
+        *,
+        revision: str,
+        body: str,
+        reason: str = "Edited",
+        source: str = "local",
+        editor: str = "human",
+    ) -> dict[str, Any]:
         """Pure same-revision native edit validation shared by CLI, approvals and apply."""
         note = self.read(note_id)
         if note["revision"] != revision:
             raise ValueError("Knowledge write conflict: reload the current note before updating.")
-        metadata = {**note["metadata"], "updated_at": _now()}
+        metadata = {
+            **note["metadata"],
+            "updated_at": _now(),
+            "schema_version": 2,
+            "space": self.space,
+            "editor": editor,
+            "reason": reason,
+            "source": source,
+        }
+        self._validate(metadata)
         self._encode(metadata, body)
         return {**note, "metadata": metadata, "body": body}
 
@@ -628,8 +786,113 @@ class KnowledgeService:
                 )
         elif expected_revision is not None:
             raise ValueError("Knowledge write conflict: note disappeared before commit.")
+        if previous:
+            prior = self.scope.file(path.relative_to(self.scope.root), limit=_MAX_NOTE)
+            if hashlib.sha256(prior).hexdigest() != previous:
+                raise ValueError("Knowledge write conflict: external edit before snapshot.")
+            atomic_write_bytes(self._snapshot_path(metadata["id"], previous), prior)
         atomic_write_bytes(path, raw)
         append_event(self.scope, {**event, "state": "committed"})
+
+    def _snapshot_path(self, note_id: str, revision: str) -> Path:
+        if not _ID.fullmatch(note_id) or not re.fullmatch("[0-9a-f]{64}", revision):
+            raise ValueError("Invalid revision coordinate.")
+        return self.scope.path(
+            f".lambdaforge/knowledge-history/{self.space}/{note_id}/{revision}.md", internal=True
+        )
+
+    def revision(self, note_id: str, revision: str) -> dict[str, Any]:
+        current = self.read(note_id)
+        if current["revision"] == revision:
+            return current
+        path = self._snapshot_path(note_id, revision)
+        raw = self.scope.file(path.relative_to(self.scope.root), limit=_MAX_NOTE, internal=True)
+        if hashlib.sha256(raw).hexdigest() != revision:
+            raise ValueError("Corrupt knowledge revision.")
+        header, body = raw.decode("utf-8-sig").replace("\r\n", "\n").split("\n---\n", 1)
+        metadata = yaml.safe_load(header[4:])
+        self._validate(metadata)
+        if metadata["id"] != note_id or metadata["kind"] != current["metadata"]["kind"]:
+            raise ValueError("Revision belongs to another note.")
+        return {
+            "metadata": metadata,
+            "body": body,
+            "revision": revision,
+            "trust": "untrusted_project_text",
+        }
+
+    def history(self, note_id: str, *, offset: int = 0, limit: int = 20) -> list[dict[str, Any]]:
+        _page(offset, limit)
+        current = self.read(note_id)
+        folder = self._snapshot_path(note_id, current["revision"]).parent
+        files = sorted(folder.glob("*.md"), key=lambda p: p.lstat().st_mtime_ns, reverse=True)
+        revisions = [current["revision"], *(p.stem for p in files)]
+        return [
+            {"revision": rev, "metadata": self.revision(note_id, rev)["metadata"]}
+            for rev in revisions[offset : offset + limit]
+        ]
+
+    def purge(self, note_id: str, *, revision: str) -> None:
+        """Permanently remove archived Markdown and its snapshots after exact review."""
+        from lambdaforge.agents.knowledge_archive import append_event
+
+        with self._lock():
+            note = self.read(note_id)
+            if note["revision"] != revision or note["metadata"]["status"] != "archived":
+                raise ValueError("Review and archive the current revision before deletion.")
+            folder = self._snapshot_path(note_id, revision).parent
+            paths = [self._snapshot_path(note_id, path.stem) for path in folder.glob("*.md")]
+            event = {
+                "event_id": uuid4().hex,
+                "action": "purge",
+                "note_id": note_id,
+                "note_author_type": note["metadata"]["author_type"],
+                "previous_revision": revision,
+                "revision": revision,
+            }
+            append_event(self.scope, {**event, "state": "intent"})
+            with self._database() as db:
+                db.execute("DELETE FROM search WHERE id=?", (note_id,))
+                db.execute("DELETE FROM notes WHERE id=?", (note_id,))
+            for snapshot in paths:
+                snapshot.unlink()
+            if self.read(note_id)["revision"] != revision:
+                raise ValueError("The note changed during deletion.")
+            self.scope.path(note["path"]).unlink()
+            append_event(self.scope, {**event, "state": "committed"})
+        self._indexed_at = 0
+
+    def archive(self, note_id: str, *, revision: str) -> dict[str, Any]:
+        return self._replace(note_id, revision, None)
+
+    def restore(self, note_id: str, *, revision: str, target: str) -> dict[str, Any]:
+        return self._replace(note_id, revision, target)
+
+    def _replace(self, note_id: str, revision: str, target: str | None) -> dict[str, Any]:
+        with self._lock():
+            current = self.read(note_id)
+            source = self.revision(note_id, target) if target else current
+            metadata = {
+                **source["metadata"],
+                "updated_at": _now(),
+                "schema_version": 2,
+                "editor": "human",
+                "space": self.space,
+                "source": target or revision,
+                "reason": "Restored" if target else "Archived",
+            }
+            if not target:
+                metadata["status"] = "archived"
+            self._validate(metadata)
+            self._write(
+                self.scope.path(current["path"]),
+                metadata,
+                source["body"],
+                action="update",
+                expected_revision=revision,
+            )
+        self._indexed_at = 0
+        return self.read(note_id)
 
     def audit(self, *, cursor: int = 0, limit: int = 20) -> dict[str, Any]:
         """Bounded journal of explicit native edits; external Markdown edits are not attributed."""

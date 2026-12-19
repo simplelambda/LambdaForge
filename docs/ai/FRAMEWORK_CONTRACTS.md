@@ -332,7 +332,7 @@ execution/objective/analysis. Preflight distinguishes Study dispatch budgets fro
 requests; scheduler login/command grants remain runtime-owned and never broadened.
 Details: docs/MANUAL.md#guide-conditional-studies.
 
-Fixed `sweep.include` is an exact union of complete active scalar candidate dictionaries with the
+Fixed `sweep.include` is an exact union of complete active JSON candidate dictionaries with the
 unchanged base design, not a branch-domain expansion. Native `sweep.candidates` instead selects
 only complete points within declared space, without Cartesian enumeration; the modes are mutually
 exclusive. Preserve inactive keys as absent and validate via the same activation authority.
@@ -345,6 +345,17 @@ Historical Runs remain immutable and counted once. If any revision has unproven 
 equivalence, keep the series history together but analyse each revision separately using the native
 engine. Do not pool seed means, effects, intervals or tests across incompatible revisions. Current
 code approval does not waive fixed parameter/input/dataset/seed/objective checks or authorize retries.
+Project-scoped Git review excludes sibling working-tree changes without changing native code IDs.
+A native retry may produce an additional code cohort within one Execution. Verify the per-Attempt
+scientific fingerprint and exact Job's recovery approval, preserve the cohort in portable evidence,
+and do not pool it with the original code.
+The reviewed `plan_hash` is necessary but does not replace separate code/runtime and native
+operational approvals. An owned terminal partial origin with a valid aggregate and some complete
+evidence retains its incomplete requirements without dispatching them. Do not recover old cells
+through Extend. The Python and HTTP facades delegate to the same StudyExtensionService;
+preview imports consumer code, so HTTP preview and apply both require project-scoped OPERATE.
+Portable collections verifiably link full native packages through a read-only series index;
+they never create an executable series, alter child Execution ownership or pool incompatible runs.
 
 `steps` is a sequence. `{parallel: [...]}` is one concurrent level. The following level waits for
 all members. Cross-step outputs reference `step.output` and are invalid when the producer has
@@ -820,6 +831,15 @@ registry and matching manifest, even when the controller has no local entry. Pin
 submission and worker startup. No implicit adoption, registration, replication or asset hashing.
 
 ## Control-plane invariants
+
+Job archival is opt-in per cluster. Archive the exact terminal Job tree using native endpoint
+transfers. Publish and verify the copy, durably record its placement in the controller Job
+index, then release the original under native queue, historical input and Execution ownership
+checks. A verified copy and a completed release are separate facts. Job/Execution/Run/Attempt
+identities and persisted evidence stay original. Evidence readers apply the recorded root
+translation after ownership checks and select the archive transport. Keep the Job record while
+it indexes an archive. Mounted transfers keep the byte stream on the provider. Separate profiles
+require a directional route or author-approved relay. See the [archive guide](../MANUAL.md#guide-job-archive).
 
 Conflicted Dataset rows retain explicit Manage copies: native `datasets adopt --on SOURCE
 --content-id ID` verifies bytes then archives/selects the future controller reference only.

@@ -34,7 +34,9 @@ class JobActions:
         if not isinstance(job_id, str) or not job_id.startswith("job-"):
             raise ValueError("Cancellation requires an exact Job ID, not a Work name.")
         try:
-            record = self.jobs.get(job_id, refresh=refresh, include_study=False)
+            record = self.jobs.get(
+                job_id, refresh=refresh, include_study=False, archive_on_success=False
+            )
         except (json.JSONDecodeError, KeyError, TypeError) as error:
             raise AgentOperationError(
                 "EVIDENCE_CORRUPT",

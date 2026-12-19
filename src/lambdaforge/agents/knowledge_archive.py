@@ -46,7 +46,7 @@ def _validate_event(value: Any, scope: ProjectScope) -> None:
         or type(value.get("schema_version")) is not int
         or value["schema_version"] != 1
         or value.get("project_id") != scope.project.project_id
-        or value.get("action") not in {"create", "update", "link", "export"}
+        or value.get("action") not in {"create", "update", "link", "export", "purge"}
         or value.get("state") not in {"intent", "committed"}
         or not isinstance(value.get("event_id"), str)
         or not re.fullmatch(r"[0-9a-f]{32}", value["event_id"])

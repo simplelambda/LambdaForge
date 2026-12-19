@@ -20,6 +20,7 @@ from lambdaforge.ProjectContext import ProjectContext
 from lambdaforge.reproducibility.ScientificIdentity import ScientificIdentity
 from lambdaforge.runtime.CrossProcessFileLock import CrossProcessFileLock
 from lambdaforge.work.config import WorkConfig, import_work_class
+from lambdaforge.work.dataset_inputs import DatasetLookup
 from lambdaforge.work.extension_compatibility import (
     code_review_pin,
     review_extension_code,
@@ -41,10 +42,11 @@ from lambdaforge.work.recovery import (
     validate_recovery_configuration,
 )
 from lambdaforge.work.ResultStore import ResultStore
-from lambdaforge.work.runner import _identity_values, _resolve_inputs, _validate_fixed_recovery
+from lambdaforge.work.runner import _identity_values, _validate_fixed_recovery
 from lambdaforge.work.StudySeriesStore import StudySeriesStore
 
 if TYPE_CHECKING:
+    from lambdaforge.controlplane.jobs import JobRecord
     from lambdaforge.controlplane.JobService import JobService
 
 
@@ -82,6 +84,8 @@ class StudyExtensionService:
         plan_hash: str,
         target: str | None = None,
         code_policy: str = "revisioned",
+        accept_code_change: bool = False,
+        accept_operational_changes: bool = False,
     ) -> dict[str, Any]:
         """Revalidate, reserve and enqueue only the delta through native SubmissionService.
 
@@ -90,6 +94,8 @@ class StudyExtensionService:
         """
         from lambdaforge.controlplane.SubmissionService import SubmissionService
 
+        if type(accept_code_change) is not bool or type(accept_operational_changes) is not bool:
+            raise TypeError("Extension approvals must be explicit booleans.")
         target = self._target(study, target)
         if not plan_hash.startswith("sha256:"):
             raise ValueError("Review an extension preview and supply its exact plan hash.")
@@ -154,6 +160,19 @@ class StudyExtensionService:
                     "created": False,
                     "study_series_id": plan["study_series_id"],
                 }
+            approvals = {
+                "accept_code_change": accept_code_change,
+                "accept_operational_changes": accept_operational_changes,
+            }
+            missing = [key for key, needed in plan["required_approvals"].items()
+                       if needed and not approvals[key]]
+            if missing:
+                from lambdaforge.work.extension_design import StudyExtensionConflict
+
+                raise StudyExtensionConflict([
+                    {"field": key, "reason": "explicit approval required to apply this plan"}
+                    for key in missing
+                ])
             request = "extension-" + uuid4().hex
             if plan.get("expected_revision", 0):
                 # Operational reconciliation is an apply action, never a preview mutation.
@@ -163,6 +182,7 @@ class StudyExtensionService:
                 plan,
                 request_id=request,
                 expected_revision=plan.get("expected_revision", 0),
+                approvals=approvals,
                 verify_remote=(lambda: self._revalidate_remote(plan))
                 if plan.get("placement") == "remote"
                 else None,
@@ -229,6 +249,19 @@ class StudyExtensionService:
                 "job": handle.to_dict(),
                 "created": True,
             }
+
+    @staticmethod
+    def _required_approvals(
+        comparison: Mapping[str, Any], proof: Mapping[str, Any]
+    ) -> dict[str, bool]:
+        operational = comparison["operational_changes"]
+        return {
+            "accept_code_change": proof["kind"] == "revisioned-current",
+            "accept_operational_changes": any(
+                exact(pair["previous"]) != exact(pair["proposed"])
+                for pair in operational.values()
+            ),
+        }
 
     def _resume_handoff(
         self,
@@ -614,16 +647,21 @@ class StudyExtensionService:
                 else {
                     **cell,
                     "status": "incomplete"
-                    if pending.get("native_state") in {"failed", "cancelled", "timeout"}
+                    if not pending or pending.get("native_state") in {
+                        "failed", "cancelled", "timeout"
+                    }
                     else "pending",
                     "job_state": pending.get("native_state"),
-                    "origin_revision": pending_revision,
-                    "job_id": pending.get("latest_job_id"),
+                    "origin_revision": pending_revision if pending else 0,
+                    "job_id": pending.get("latest_job_id") if pending else origin.get("job_id"),
                     "metrics": {},
                 }
             )
             projected["presentation_trial"] = cell["proposed_trial"]
-            projected["code_cohort"] = f"revision-{projected.get('origin_revision', 0)}"
+            cohort = f"revision-{projected.get('origin_revision', 0)}"
+            if recovered_code := projected.get("recovery_code_cohort"):
+                cohort = f"{cohort}-{recovered_code}"
+            projected["code_cohort"] = cohort
             runs.append(projected)
             candidate["runs"].append(projected)
         configuration = value["revisions"][-1]["configuration"]
@@ -633,7 +671,7 @@ class StudyExtensionService:
         mixed_code = any(
             revision.get("code_compatibility", {}).get("kind") == "revisioned-current"
             for revision in value["revisions"]
-        )
+        ) or any(row.get("recovery_code_cohort") for row in runs)
         for candidate, native in zip(candidates.values(), normalized, strict=True):
             observed = [row.get("final_objective") for row in native["runs"]]
             comparable = bool(observed) and all(
@@ -656,7 +694,10 @@ class StudyExtensionService:
             "objective": configuration["objective"],
             "state": "succeeded"
             if complete
-            else (operations[-1]["native_state"] if operations else "planned"),
+            else (
+                "incomplete" if operations and operations[-1]["state"] == "succeeded"
+                else (operations[-1]["native_state"] if operations else "planned")
+            ),
             "revisions": value["revisions"],
             "operations": operations,
             "counts": {
@@ -730,23 +771,32 @@ class StudyExtensionService:
                     "execution_id": detail["execution_id"],
                 }
         output["runs"] = list(presented.values())
+        for candidate in output["candidates"]:
+            candidate["runs"] = [presented[run["cell_id"]] for run in candidate["runs"]]
         output["run_states"] = dict(Counter(row["status"] for row in output["runs"]))
+        output["counts"]["observed_completed"] = sum(
+            row["status"] == "succeeded" for row in presented.values()
+        )
         return output
 
     def analysis(self, series: str) -> dict[str, Any]:
         """Use the single native analysis engine on a derived, provenance-preserving view."""
         view = self.overview(series)
         if view.get("mixed_code"):
-            cohorts = {
-                f"revision-{row['number']}": self._analysis_view(series, view, row["number"])
-                for row in view["revisions"]
+            groups = {
+                row["code_cohort"]: row["origin_revision"] for row in view["runs"]
             }
-            latest = f"revision-{view['revisions'][-1]['number']}"
+            cohorts = {
+                label: self._analysis_view(series, view, revision, label)
+                for label, revision in sorted(groups.items(), key=lambda item: (item[1], item[0]))
+            }
+            latest = next(reversed(cohorts))
             return {**cohorts[latest], "code_cohort_analyses": cohorts, "pooled_inference": False}
         return self._analysis_view(series, view)
 
     def _analysis_view(
-        self, series: str, view: Mapping[str, Any], cohort: int | None = None
+        self, series: str, view: Mapping[str, Any],
+        cohort: int | None = None, label: str | None = None,
     ) -> dict[str, Any]:
         """Analyse one compatible evidence group, never infer across code revisions."""
         from lambdaforge.analysis.StudyAnalysis import StudyAnalysis
@@ -758,13 +808,13 @@ class StudyExtensionService:
             configuration = revision[
                 "configuration" if cohort == 0 else "delta_configuration"
             ]
-            own_runs = [row for row in view["runs"] if row.get("origin_revision") == cohort]
+            own_runs = [row for row in view["runs"] if row["code_cohort"] == label]
             view["runs"] = own_runs
             view["candidates"] = [
                 {**candidate, "runs": [row for row in candidate["runs"]
-                                       if row.get("origin_revision") == cohort]}
+                                       if row["code_cohort"] == label]}
                 for candidate in view["candidates"]
-                if any(row.get("origin_revision") == cohort for row in candidate["runs"])
+                if any(row["code_cohort"] == label for row in candidate["runs"])
             ]
             view["state"] = (
                 "succeeded" if own_runs and all(row["status"] == "succeeded" for row in own_runs)
@@ -772,14 +822,30 @@ class StudyExtensionService:
             )
             view["counts"] = {"pending": sum(row["status"] != "succeeded" for row in own_runs)}
             view["interpretation"] = (
-                f"Code/runtime cohort revision-{cohort} only; cross-revision pooling disabled."
+                f"Code/runtime cohort {label} only; cross-cohort pooling disabled."
             )
             view.pop("physical_cost", None)
         source = {**view, "objective": view["objective"], "status": view["state"]}
         # Candidate indices are presentation coordinates only. The Run's native trial,
         # Execution, Run and Attempt identities remain verbatim in each candidate record.
+        reviewed = view["revisions"][-1]["reviewed_plan"]["fixed_input_identities"]
+        pins: dict[str, str] = {}
+
+        def collect_pins(value: Any) -> None:
+            if isinstance(value, Mapping):
+                if set(value) == {"dataset", "content_id"} and isinstance(value["content_id"], str):
+                    pins[value["dataset"]] = value["content_id"]
+                else:
+                    for child in value.values():
+                        collect_pins(child)
+            elif isinstance(value, list):
+                for child in value:
+                    collect_pins(child)
+
+        collect_pins(reviewed)
         config = WorkConfig.from_mapping(
-            configuration, source=Path(self.show(series)["revisions"][-1]["proposed_yaml"])
+            configuration, source=Path(view["revisions"][-1]["proposed_yaml"]),
+            dataset_lookup=pins.__getitem__ if pins else None,
         )
         definition = fixed_definition(config)
         assert definition.study_design is not None
@@ -807,7 +873,7 @@ class StudyExtensionService:
             "interpretation": view["interpretation"],
             "revision_count": len(view["revisions"]),
             "mixed_code": view.get("mixed_code", False),
-            "code_cohort": f"revision-{cohort}" if cohort is not None else "compatible-series",
+            "code_cohort": label or "compatible-series",
             "pooled_inference": cohort is None,
             "provenance": [
                 {
@@ -819,6 +885,9 @@ class StudyExtensionService:
                         "run_id",
                         "attempt_id",
                         "job_id",
+                        "attempt_job_id",
+                        "code_identity",
+                        "code_cohort",
                         "original_trial",
                         "presentation_trial",
                     )
@@ -866,7 +935,7 @@ class StudyExtensionService:
                 target = stage / ("revision-" + str(row["revision"]))
                 target.mkdir()
                 if row.get("latest_job_id"):
-                    receipt = native.export(str(row["latest_job_id"]), target)
+                    receipt = native.export(str(row["latest_job_id"]), target, profile="full")
                 elif row.get("execution_id"):
                     receipt = self.results.export(str(row["execution_id"]), target)
                 else:
@@ -889,6 +958,21 @@ class StudyExtensionService:
                 )
             # Read-only provenance only: never treat archived local paths as owned state.
             atomic_json(stage / "series.json", journal)
+            atomic_json(
+                stage / "series-view.json",
+                {
+                    "name": value["name"],
+                    "objective": value["objective"],
+                    "cells": [
+                        {field: row.get(field) for field in (
+                            "cell_id", "candidate_id", "parameters", "seed",
+                            "presentation_trial", "origin_revision", "execution_id",
+                            "run_id", "attempt_id", "status",
+                        )}
+                        for row in value["runs"]
+                    ],
+                },
+            )
             analysis = self.analysis(series)
             atomic_json(stage / "analysis.json", analysis)
             write_html(analysis, stage / "analysis.html")
@@ -902,14 +986,17 @@ class StudyExtensionService:
             atomic_json(
                 stage / "collection.json",
                 {
-                    "study_series_export_version": 1,
+                    "study_series_export_version": 2,
                     "read_only": True,
                     "study_series_id": series,
                     "evidence_fingerprint": value["evidence_fingerprint"],
                     "state": value["state"],
                     "executions": collection,
-                    "import_policy": "Native Execution packages may be imported individually "
-                    "as read-only evidence. "
+                    "view_sha256": hashlib.sha256(
+                        (stage / "series-view.json").read_bytes()
+                    ).hexdigest(),
+                    "import_policy": "Verify all native Execution packages and keep their "
+                    "unified read-only Series index. "
                     "Executable series adoption/migration is not supported.",
                 },
             )
@@ -1008,8 +1095,12 @@ class StudyExtensionService:
             return self._preview_remote(study, selected, profile, code_policy=code_policy)
         if profile.transport != "local" or profile.scheduler != "local":
             raise ValueError("Local extension requires the built-in local process placement.")
-        if study.startswith("job-"):
-            study = str(self.jobs.work_result_view(study, view="overview")["execution_id"])
+        selected_job = self.jobs.get(study, refresh=False) if study.startswith("job-") else None
+        if selected_job is not None:
+            _, recovery = self.jobs._extension_execution_owner(selected_job)
+            study = Path(recovery).name if recovery else str(
+                self.jobs.work_result_view(study, view="overview")["execution_id"]
+            )
         executable = shutil.which(profile.python)
         if (
             profile.environment != "existing"
@@ -1028,7 +1119,7 @@ class StudyExtensionService:
         original = self.results.select(study)
         if original.get("imported") or original.get("already_deleted"):
             raise ValueError("Imported/deleted evidence is not executable Study ownership.")
-        if original.get("status") != "succeeded":
+        if original.get("status") not in {"succeeded", "failed", "cancelled", "timeout"}:
             raise ValueError(
                 "Complete required evidence with native retry before extending the Study."
             )
@@ -1042,11 +1133,12 @@ class StudyExtensionService:
         ):
             return self._preview_owned(
                 execution, original, selected, proposed, source_bytes, target, profile,
-                code_policy=code_policy,
+                code_policy=code_policy, selected_job=selected_job,
             )
 
     def _remote_runtime(
-        self, job: Any, snapshot: Mapping[str, Any], *, require_sparse: bool = False
+        self, job: Any, snapshot: Mapping[str, Any], *, require_sparse: bool = False,
+        require_structured: bool = False,
     ) -> dict[str, Any]:
         """Reuse an exact owned managed prefix, not a newly solved dependency set."""
         from pathlib import PurePosixPath
@@ -1082,7 +1174,7 @@ class StudyExtensionService:
         response = transport.run(
             (
                 prefix + "/bin/python", "-c", script,
-                json.dumps([prefix, environment_id, contracts, require_sparse]),
+                json.dumps([prefix, environment_id, contracts, require_sparse, require_structured]),
             ),
             timeout=30,
         )
@@ -1108,21 +1200,32 @@ class StudyExtensionService:
             raise ValueError("Extension must stay on its verified original placement.")
         if job.metadata.get("fleet") or job.metadata.get("fleet_role"):
             raise ValueError("Fleet extension requires native coordinator integration.")
-        snapshot = self.jobs.extension_evidence(job.job_id)
+        snapshot = self.jobs.extension_evidence(job.job_id, allow_partial=True)
         manifest = snapshot["manifest"]
         source_bytes = selected.read_bytes()
         namespace = manifest["study_designs"][0]["seed_source"]["namespace"]
         ordered = json.loads(snapshot["configuration_ordered_json"])
         if exact(ordered) != exact(snapshot["configuration"]):
             raise ValueError("Remote ordered configuration differs from its frozen evidence.")
+        from lambdaforge.data.DatasetService import DatasetService
+
+        dataset_lookup = DatasetService.work_input_lookup(
+            selected, cluster=profile.name, clusters=self.catalog, factory=self.jobs.factory,
+        )
         previous = WorkConfig.from_mapping(
-            ordered, source=selected, seed_namespace=namespace
+            ordered, source=selected, seed_namespace=namespace, dataset_lookup=dataset_lookup,
         )
         proposed = WorkConfig.from_mapping(
-            WorkConfig.from_yaml(selected).raw, source=selected, seed_namespace=namespace
+            WorkConfig.from_yaml(selected, dataset_lookup=dataset_lookup).raw,
+            source=selected, seed_namespace=namespace, dataset_lookup=dataset_lookup,
         )
         fixed_definition(previous)
         definition = fixed_definition(proposed)
+        proposed_identities = _identity_values(
+            definition.parameters,
+            selected.parent,
+            dataset_lookup=dataset_lookup,
+        )
         source = inspect.getsourcefile(import_work_class(definition.work_class))
         if source is None or not Path(source).resolve().is_relative_to(self.project.root):
             raise ValueError("Executable Work source is outside the attested consumer project.")
@@ -1156,6 +1259,8 @@ class StudyExtensionService:
             snapshot["elapsed_seconds"],
             profile.name,
             snapshot["fixed_identities"],
+            proposed_identities=proposed_identities,
+            dataset_lookup=dataset_lookup,
         )
         budget = definition.execution_policy
         remaining = budget.max_runs - spent if budget.max_runs is not None else None
@@ -1171,7 +1276,14 @@ class StudyExtensionService:
         if delta is not None:
             if not revisioned and ("candidates" in delta["sweep"] or "include" in delta["sweep"]):
                 try:
-                    runtime = self._remote_runtime(job, snapshot, require_sparse=True)
+                    points = delta["sweep"].get("candidates") or delta["sweep"].get("include")
+                    runtime = self._remote_runtime(
+                        job, snapshot, require_sparse=True,
+                        require_structured=any(
+                            isinstance(value, (Mapping, list, tuple))
+                            for point in points for value in point.values()
+                        ),
+                    )
                 except ValueError as error:
                     if code_policy != "revisioned" or profile.environment != "managed":
                         raise
@@ -1182,7 +1294,7 @@ class StudyExtensionService:
                 operational["max_runs"] = remaining
             if seconds is not None:
                 operational["max_time"] = seconds
-            WorkConfig.from_mapping(delta, source=selected)
+            WorkConfig.from_mapping(delta, source=selected, dataset_lookup=dataset_lookup)
         if selected.read_bytes() != source_bytes:
             raise ValueError("Proposed YAML changed during preview; inspect a new plan.")
         from lambdaforge.controlplane.StudyExtensionDispatch import native_delta_contract
@@ -1194,12 +1306,16 @@ class StudyExtensionService:
             "project": self.project.to_dict(),
             "target": profile.name,
             "placement": "remote",
-            "delta_contract": native_delta_contract(WorkConfig.from_mapping(delta, source=selected))
+            "delta_contract": native_delta_contract(
+                WorkConfig.from_mapping(delta, source=selected, dataset_lookup=dataset_lookup),
+                fixed_input_identities=proposed_identities,
+            )
             if delta is not None else None,
             "expected_revision": revision,
             "origin_execution_id": manifest["execution_id"],
             "origin_execution_dir": snapshot["execution_dir"],
             "origin_job_id": job.job_id,
+            "origin_execution_job_id": manifest["job_id"],
             "origin_manifest": manifest,
             "origin_configuration": snapshot["configuration"],
             "origin_analysis_semantics": snapshot.get("analysis_semantics", {}),
@@ -1209,9 +1325,10 @@ class StudyExtensionService:
             "proposed_yaml_sha256": hashlib.sha256(source_bytes).hexdigest(),
             "target_profile_fingerprint": ScientificIdentity.from_payload(profile.to_dict()).digest,
             "comparison": comparison,
+            "required_approvals": self._required_approvals(comparison, code),
             "reused_evidence": refs,
             "code_compatibility": code,
-            "fixed_input_identities": _identity_values(definition.parameters, selected.parent),
+            "fixed_input_identities": proposed_identities,
             "runtime_compatibility": runtime,
             "budget": {
                 "historical_attempts": spent,
@@ -1269,12 +1386,17 @@ class StudyExtensionService:
         profile: ClusterProfile,
         *,
         code_policy: str,
+        selected_job: JobRecord | None = None,
     ) -> dict[str, Any]:
         new_definition = fixed_definition(proposed)
         manifest = validate_execution(execution)
         job_id = manifest.get("job_id")
+        if selected_job is not None:
+            owner, recovery = self.jobs._extension_execution_owner(selected_job)
+            if owner.job_id != job_id or (recovery is not None and Path(recovery) != execution):
+                raise ValueError("Selected Job does not own the exact Study Execution.")
         if job_id:
-            record = self.jobs.get(str(job_id), refresh=False)
+            record = selected_job or self.jobs.get(str(job_id), refresh=False)
             if record.metadata.get("study_extension"):
                 raise ValueError(
                     "This Execution is already a series delta. Further expansion requires "
@@ -1282,11 +1404,15 @@ class StudyExtensionService:
                 )
             if record.metadata.get("fleet") or record.metadata.get("fleet_role"):
                 raise ValueError("Fleet extension requires native coordinator integration.")
-            if record.cluster != target or record.state.value != "succeeded":
+            if record.cluster != target or record.state.value not in {
+                "succeeded", "failed", "cancelled", "timeout"
+            }:
                 raise ValueError(
                     "Original Job ownership/state is not a confirmed successful local target; "
                     "UNKNOWN is not permission to extend."
                 )
+            if record.state.value != "succeeded":
+                self.jobs._verify_recovery_provider(record)
         original_source = Path(str(manifest.get("source", "")))
         if original_source.resolve() != original_source or not self.project.owns_source(
             str(original_source)
@@ -1310,95 +1436,17 @@ class StudyExtensionService:
         if not isinstance(origin_code, Mapping):
             raise ValueError("Origin code compatibility evidence is missing or corrupt.")
         code = review_extension_code(origin_code, self.project, selected, code_policy)
-        # These are the existing fail-closed contracts, not an extension exception to recovery.
-        validate_recovery_configuration(previous, manifest)
-        _validate_fixed_recovery(old_definition, original_source, execution, manifest)
-        comparison = compare_fixed_designs(
-            previous,
-            previous,
-            fixed_identities=(
-                _identity_values(old_definition.parameters, original_source.parent),
-                _identity_values(old_definition.parameters, original_source.parent),
-            ),
-        ).to_dict()
+        from lambdaforge.work.extension_evidence import inspect_extension_execution
+
+        snapshot = inspect_extension_execution(
+            str(execution), job_id, allow_partial=original["status"] != "succeeded",
+        )
+        evidence = self._cell_references(snapshot["evidence"])
         inventory = fixed_inventory(execution, manifest=manifest)
-        rows = {row["original_trial"]: row for row in candidate_rows(old_definition)}
-        identities = {}
-        for trial, variant in enumerate(old_definition.variants, 1):
-            _parameters, inputs, normalized = _resolve_inputs(
-                {**old_definition.parameters, **variant}, original_source.parent
-            )
-            for seed in old_definition.seeds:
-                identities[trial, seed] = ScientificIdentity.from_payload(
-                    {
-                        "identity_version": 1,
-                        "work_class": old_definition.work_class,
-                        "code": manifest["code_identity"],
-                        "parameters": normalized,
-                        "inputs": [value.identity_dict() for value in inputs.values()],
-                        "seed": seed,
-                        "trial_parameters": plain(variant),
-                    }
-                ).digest
-        attested = {
-            (value["execution_id"], value["run_id"], value["attempt_id"]): value
-            for value in original.get("runs", ())
-            if isinstance(value, Mapping)
-        }
-        assert old_definition.objective is not None
-        evidence = []
-        for cell in comparison["reused_cells"]:
-            run = inventory["latest"].get((cell["original_trial"], cell["seed"]))
-            if run is None or run.get("status") != "succeeded" or run.get("pruned"):
-                raise ValueError(
-                    "Required historical cell is incomplete; repair it with native retry."
-                )
-            if rows[cell["original_trial"]]["candidate_id"] != cell["candidate_id"]:
-                raise ValueError("Historical candidate identity does not match its cell.")
-            if run["scientific_fingerprint"] != identities[cell["original_trial"], cell["seed"]]:
-                raise ValueError(
-                    "Historical Run scientific fingerprint/code differs from its origin contract."
-                )
-            saved = attested.get((run["execution_id"], run["run_id"], run["attempt_id"]))
-            if saved is None or any(
-                exact(saved.get(field)) != exact(run.get(field))
-                for field in (
-                    "status",
-                    "scientific_fingerprint",
-                    "metrics",
-                    "parameters",
-                    "inputs",
-                    "seed_metadata",
-                    "objective_observation",
-                )
-            ):
-                raise ValueError(
-                    "Aggregate and authoritative Attempt evidence disagree or are incomplete."
-                )
-            _candidates, observations = normalize_evidence(
-                {"runs": [run]}, old_definition.objective
-            )
-            if not observations or observations[0].get("final_objective") is None:
-                raise ValueError("Historical completed Run lacks the declared objective evidence.")
-            evidence.append(
-                {
-                    **cell,
-                    "execution_id": run["execution_id"],
-                    "run_id": run["run_id"],
-                    "attempt_id": run["attempt_id"],
-                    "scientific_fingerprint": run["scientific_fingerprint"],
-                    "result_path": str(Path(run["run_dir"]) / "result.json"),
-                    "result_sha256": hashlib.sha256(
-                        (Path(run["run_dir"]) / "result.json").read_bytes()
-                    ).hexdigest(),
-                    "status": "succeeded",
-                    "metrics": plain(run.get("metrics", {})),
-                    "objective_observation": plain(run.get("objective_observation")),
-                    "inputs": plain(run.get("inputs", [])),
-                    "seed_metadata": plain(run.get("seed_metadata", {})),
-                }
-            )
-        runtime = verify_local_runtime(list(inventory["latest"].values()), execution)
+        runtime = verify_local_runtime(
+            [run for run in inventory["latest"].values()
+             if run.get("status") == "succeeded" and not run.get("pruned")], execution
+        )
         comparison, evidence, spent, elapsed, revision = self._accumulated_plan(
             previous,
             proposed,
@@ -1454,7 +1502,8 @@ class StudyExtensionService:
             "study_series_id": series,
             "project": self.project.to_dict(),
             "origin_execution_id": manifest["execution_id"],
-            "origin_job_id": job_id,
+            "origin_job_id": selected_job.job_id if selected_job is not None else job_id,
+            "origin_execution_job_id": job_id,
             "origin_execution_dir": str(execution),
             "origin_manifest": plain(manifest),
             "origin_configuration": plain(previous.raw),
@@ -1472,6 +1521,7 @@ class StudyExtensionService:
             "target": target,
             "target_profile_fingerprint": ScientificIdentity.from_payload(profile.to_dict()).digest,
             "comparison": comparison,
+            "required_approvals": self._required_approvals(comparison, code),
             "reused_evidence": evidence,
             "code_compatibility": code,
             "fixed_input_identities": _identity_values(new_definition.parameters, selected.parent),
@@ -1534,6 +1584,9 @@ class StudyExtensionService:
         elapsed: float,
         target: str,
         fixed_identities: Mapping[str, Any],
+        *,
+        proposed_identities: Mapping[str, Any] | None = None,
+        dataset_lookup: DatasetLookup | None = None,
     ) -> tuple[dict[str, Any], list[dict[str, Any]], int, float, int]:
         """Subtract the entire last design, not just the first Execution's cells."""
         from lambdaforge.work.extension_design import candidate_id, cell_id
@@ -1545,6 +1598,10 @@ class StudyExtensionService:
         namespace = manifest["study_designs"][0]["seed_source"]["namespace"]
         if (store.root / series).exists():
             prior = store.read(series)
+            for field in ("run_id", "attempt_id", "result_sha256"):
+                if ({row["cell_id"]: row[field] for row in prior["revisions"][0]["evidence"]}
+                    != {row["cell_id"]: row[field] for row in evidence}):
+                    raise ValueError("Origin evidence changed after the first reviewed revision.")
             committed = [operation for operation in prior["operations"] if operation.get("job_id")]
             if committed:
                 for operation in committed:
@@ -1603,15 +1660,20 @@ class StudyExtensionService:
                     prior["revisions"][-1]["configuration"],
                     source=selected,
                     seed_namespace=namespace,
+                    dataset_lookup=dataset_lookup,
                 )
-        proposed = WorkConfig.from_mapping(proposed.raw, source=selected, seed_namespace=namespace)
+        proposed = WorkConfig.from_mapping(
+            proposed.raw, source=selected, seed_namespace=namespace, dataset_lookup=dataset_lookup,
+        )
         comparison = compare_fixed_designs(
             previous,
             proposed,
             fixed_identities=(
                 fixed_identities,
-                _identity_values(fixed_definition(proposed).parameters, selected.parent),
+                proposed_identities if proposed_identities is not None
+                else _identity_values(fixed_definition(proposed).parameters, selected.parent),
             ),
+            dataset_lookup=dataset_lookup,
         ).to_dict()
         by_cell = {}
         for row in evidence:
@@ -1621,9 +1683,15 @@ class StudyExtensionService:
             if key in by_cell:
                 raise ValueError("Duplicate scientific cell across Study revisions.")
             by_cell[key] = row
-        if set(by_cell) != {cell["cell_id"] for cell in comparison["reused_cells"]}:
-            raise ValueError("Accumulated evidence does not exactly cover the previous design.")
-        refs = [{**cell, **by_cell[cell["cell_id"]]} for cell in comparison["reused_cells"]]
+        old_cells = comparison["reused_cells"]
+        if not set(by_cell) <= {cell["cell_id"] for cell in old_cells}:
+            raise ValueError("Accumulated evidence contains cells outside the previous design.")
+        refs = [{**cell, **by_cell[cell["cell_id"]]} for cell in old_cells
+                if cell["cell_id"] in by_cell]
+        incomplete = [cell for cell in old_cells if cell["cell_id"] not in by_cell]
+        if incomplete:
+            comparison["counts"].update(reused=len(refs), incomplete=len(incomplete))
+            comparison["incomplete_origin_cells"] = incomplete
         return comparison, refs, spent, elapsed, revision
 
     @staticmethod

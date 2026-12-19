@@ -18,6 +18,7 @@ from lambdaforge.cli.common import (
     print_storage,
     set_dotted,
 )
+from lambdaforge.controlplane.ArchivePolicy import ArchivePolicy
 from lambdaforge.controlplane.ClusterAuthentication import ClusterAuthentication
 from lambdaforge.controlplane.ClusterCatalog import ClusterCatalog
 from lambdaforge.controlplane.ClusterProfile import ClusterProfile
@@ -36,6 +37,51 @@ from lambdaforge.controlplane.TorchInstallationPolicy import TorchInstallationPo
 def run_cluster_command(arguments: argparse.Namespace) -> int:
     """Execute one parsed ``clusters`` action through control-plane services."""
     cluster_catalog = ClusterCatalog.load(arguments.catalog)
+    if arguments.cluster_command == "archive":
+        from lambdaforge.controlplane.JobService import JobService
+
+        jobs = JobService(cluster_catalog)
+        options = (
+            arguments.destination_cluster,
+            arguments.mode,
+            arguments.trigger,
+            arguments.scope,
+            arguments.allow_relay,
+            arguments.allow_failed,
+        )
+        if arguments.path is None and any(options):
+            raise ValueError("Archive options require --path.")
+        policy: ArchivePolicy | None
+        if arguments.path is not None:
+            policy = ArchivePolicy(
+                path=arguments.path,
+                destination_cluster=arguments.destination_cluster,
+                mode=arguments.mode or "copy",
+                trigger=arguments.trigger or "manual",
+                scope=arguments.scope or "job_complete",
+                allow_relay=arguments.allow_relay,
+                allow_failed=arguments.allow_failed,
+            )
+            if policy.destination_cluster is not None:
+                cluster_catalog.get(policy.destination_cluster)
+            cluster_catalog.get(arguments.name)
+        else:
+            policy = None if arguments.disable else jobs.archive_policy(arguments.name)
+        if arguments.apply:
+            if arguments.path is None and not arguments.disable:
+                raise ValueError("--apply requires --path or --disable.")
+            cluster_catalog.set_archive_policy(arguments.name, policy, path=arguments.catalog)
+        print(
+            json.dumps(
+                {
+                    "cluster": arguments.name,
+                    "archive": policy.to_dict() if policy else None,
+                    "applied": arguments.apply,
+                },
+                indent=2,
+            )
+        )
+        return 0
     if arguments.cluster_command == "add":
         destination = arguments.catalog or (
             ClusterCatalog.user_path()

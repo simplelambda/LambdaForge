@@ -8,8 +8,21 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
+from lambdaforge.ImmutableJson import canonical_json_value
 from lambdaforge.reproducibility.ScientificIdentity import ScientificIdentity
 from lambdaforge.work.config import RunDefinition, WorkConfig
+from lambdaforge.work.dataset_inputs import DatasetLookup
+
+
+class StudyExtensionConflict(ValueError):
+    """Keep the exact incompatible fields available to CLI and API clients."""
+
+    def __init__(self, conflicts: list[dict[str, Any]]) -> None:
+        self.conflicts = conflicts
+        super().__init__(
+            "Incompatible Study extension: "
+            + "; ".join(f"{row['field']}: {row['reason']}" for row in conflicts)
+        )
 
 
 def plain(value: Any) -> Any:
@@ -29,7 +42,7 @@ def exact(value: Any) -> str:
 def candidate_id(parameters: Mapping[str, Any]) -> str:
     """Stable across reordering, not a Run fingerprint or a historical Trial ordinal."""
     return "candidate-" + ScientificIdentity.from_payload(
-        {"candidate_identity_version": 1, "parameters": plain(parameters)}
+        {"candidate_identity_version": 1, "parameters": canonical_json_value(parameters)}
     ).digest.removeprefix("sha256:")
 
 
@@ -40,7 +53,7 @@ def cell_id(candidate: str, seed: int) -> str:
 
 
 def fixed_definition(config: WorkConfig) -> RunDefinition:
-    """Single native fixed sweep with explicit seeds and scalar dimensions."""
+    """Single native fixed sweep with explicit seeds and canonical JSON dimensions."""
     if len(config.levels) != 1 or len(config.levels[0].runs) != 1 or "steps" in config.raw:
         raise ValueError("Study extension requires one Work, not composed levels.")
     definition = config.levels[0].runs[0]
@@ -57,12 +70,6 @@ def fixed_definition(config: WorkConfig) -> RunDefinition:
         raise ValueError("Study extension requires an explicit scientific objective.")
     if any(not isinstance(seed, int) or isinstance(seed, bool) for seed in definition.seeds):
         raise ValueError("Study extension requires exact explicit integer seeds.")
-    if any(
-        isinstance(value, (Mapping, list, tuple))
-        for variant in definition.variants
-        for value in variant.values()
-    ):
-        raise ValueError("Structured sweep dimensions require a declared extension contract.")
     return definition
 
 
@@ -71,7 +78,7 @@ def candidate_rows(definition: RunDefinition) -> list[dict[str, Any]]:
         {
             "candidate_id": candidate_id(variant),
             "original_trial": index,
-            "parameters": plain(variant),
+            "parameters": canonical_json_value(variant),
         }
         for index, variant in enumerate(definition.variants, 1)
     ]
@@ -95,6 +102,7 @@ def compare_fixed_designs(
     proposed: WorkConfig,
     *,
     fixed_identities: tuple[Mapping[str, Any], Mapping[str, Any]] | None = None,
+    dataset_lookup: DatasetLookup | None = None,
 ) -> FixedExtensionComparison:
     """Compare required cells exactly, independently of display/Trial indices.
 
@@ -103,16 +111,29 @@ def compare_fixed_designs(
     """
     old, new = fixed_definition(previous), fixed_definition(proposed)
     assert old.study_design is not None and new.study_design is not None
-    for label, left, right in (
-        ("Work class", old.work_class, new.work_class),
-        ("fixed parameters/inputs", *(fixed_identities or (old.parameters, new.parameters))),
+    conflicts = []
+    old_fixed, new_fixed = fixed_identities or (old.parameters, new.parameters)
+    for key in sorted(old_fixed.keys() | new_fixed.keys()):
+        left, right = old_fixed.get(key), new_fixed.get(key)
+        if key in old_fixed and key in new_fixed and exact(left) == exact(right):
+            continue
+        dataset = any(isinstance(v, Mapping) and "dataset" in v for v in (left, right))
+        conflicts.append({
+            "field": f"with.{key}" + (".dataset" if dataset else ""),
+            "reason": "dataset selector or content_id changed" if dataset
+            else "fixed parameters/inputs changed",
+        })
+    for field, left, right in (
+        ("run", old.work_class, new.work_class),
         ("objective", old.objective, new.objective),
-        ("metric semantics", old.analysis_semantics, new.analysis_semantics),
-        ("product contracts", previous.raw.get("products"), proposed.raw.get("products")),
-        ("sweep reference", old.study_design.reference, new.study_design.reference),
+        ("analysis", old.analysis_semantics, new.analysis_semantics),
+        ("products", previous.raw.get("products"), proposed.raw.get("products")),
+        ("sweep.reference", old.study_design.reference, new.study_design.reference),
     ):
         if exact(left) != exact(right):
-            raise ValueError(f"Incompatible Study extension: changed {label}.")
+            conflicts.append({"field": field, "reason": "scientific contract changed"})
+    if conflicts:
+        raise StudyExtensionConflict(conflicts)
     old_dimensions, new_dimensions = set(old.study_design.space), set(new.study_design.space)
     if old_dimensions != new_dimensions:
         raise ValueError("Extension cannot add/remove a dimension; only its values may grow.")
@@ -134,16 +155,19 @@ def compare_fixed_designs(
     old_by_id = {row["candidate_id"]: row for row in old_rows}
     new_by_id = {row["candidate_id"]: row for row in new_rows}
     if not set(old_by_id).issubset(new_by_id):
-        raise ValueError(
-            "Old normalized candidates are missing or changed. Numeric/type differences are "
-            "not equivalence; no float tolerance is applied."
-        )
+        raise StudyExtensionConflict([{
+            "field": "sweep.space",
+            "reason": "Old normalized candidates are missing or changed; "
+            "Numeric/type differences are not equivalence",
+            "missing_candidate_ids": sorted(set(old_by_id) - set(new_by_id)),
+        }])
     old_seeds = [cast(int, seed) for seed in old.seeds]
     new_seeds = [cast(int, seed) for seed in new.seeds]
     if new_seeds[: len(old_seeds)] != old_seeds:
-        raise ValueError(
-            "Old explicit seeds and their coordinates must remain an unchanged prefix."
-        )
+        raise StudyExtensionConflict([{
+            "field": "seeds",
+            "reason": "Old explicit seeds and their coordinates must remain an unchanged prefix",
+        }])
     if exact(plain(old.seed_metadata)) != exact(plain(new.seed_metadata[: len(old_seeds)])):
         raise ValueError("Explicit seed namespace/coordinates changed; extension is not recovery.")
     changed: dict[str, list[Any]] = {}
@@ -229,7 +253,9 @@ def compare_fixed_designs(
     # author declaration in the comparison, and require a separate native product decision.
     if delta is not None:
         delta.pop("products", None)
-        native_delta = WorkConfig.from_mapping(delta, source=proposed.source)
+        native_delta = WorkConfig.from_mapping(
+            delta, source=proposed.source, dataset_lookup=dataset_lookup
+        )
         actual = {
             cell_id(candidate_id(variant), cast(int, seed))
             for variant in native_delta.levels[0].runs[0].variants

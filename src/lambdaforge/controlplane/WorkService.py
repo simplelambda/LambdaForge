@@ -153,7 +153,7 @@ class WorkService:
             and record.metadata.get("fleet_parent_job") in work.job_ids
         )
         records = tuple(
-            self.jobs.get(job_id, include_study=False)
+            self.jobs.get(job_id, include_study=False, archive_on_success=False)
             for job_id in dict.fromkeys((*work.job_ids, *members))
         )
         unknown = tuple(record for record in records if record.state.value == "unknown")
@@ -166,6 +166,8 @@ class WorkService:
             raise ValueError(f"Cannot delete active work; cancel it first: {active}.")
         deleting_jobs = tuple(record.job_id for record in records)
         for record in records:
+            if self.jobs.archives.status(record).verified:
+                raise ValueError("Job history is the placement index for a verified archive.")
             series = self.jobs.series_dependents(record.job_id)
             if series:
                 raise ValueError(
@@ -325,7 +327,9 @@ class WorkService:
     def delete_job(self, selector: str, *, apply: bool = False) -> dict[str, Any]:
         """Delete one terminal Job's exact workspace and local history record."""
         job_id = self.jobs.resolve_selector(selector)
-        record = self.jobs.get(job_id)
+        record = self.jobs.get(job_id, archive_on_success=False)
+        if self.jobs.archives.status(record).verified:
+            raise ValueError("Job history is the placement index for a verified archive.")
         if self.jobs.recovery_dependents(job_id) or self.jobs.series_dependents(job_id):
             raise ValueError(
                 "Another Study/Fleet owner references this Job; delete the semantic family "

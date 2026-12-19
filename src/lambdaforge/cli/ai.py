@@ -161,10 +161,16 @@ def add_ai_parser(commands: argparse._SubParsersAction) -> None:
     search.add_argument("query", nargs="?", default="")
     search.add_argument("--kind", choices=KINDS)
     search.add_argument("--tag")
+    search.add_argument("--mode", choices=("text", "semantic", "hybrid"), default="text")
+    search.add_argument("--space", choices=("knowledge", "memory"), default="knowledge")
+    search.add_argument("--author", choices=("human", "ai"))
     search.add_argument("--status")
     search.add_argument("--offset", type=int, default=0)
     search.add_argument("--limit", type=int, default=20)
     read = knowledge_actions.add_parser("read")
+    read.add_argument("--revision", default="")
+    for command in (read, initialize, export):
+        command.add_argument("--space", choices=("knowledge", "memory"), default="knowledge")
     read.add_argument("note_id")
     backlinks = knowledge_actions.add_parser("backlinks")
     backlinks.add_argument("note_id")
@@ -197,6 +203,8 @@ def add_ai_parser(commands: argparse._SubParsersAction) -> None:
     update.add_argument("--revision", required=True)
     update.add_argument("--body", required=True)
     update.add_argument("--apply", action="store_true")
+    for command in (create, update, reindex, link):
+        command.add_argument("--space", choices=("knowledge", "memory"), default="knowledge")
 
 
 def run_ai_command(arguments: argparse.Namespace) -> int:
@@ -357,6 +365,10 @@ def run_ai_command(arguments: argparse.Namespace) -> int:
     elif command == "knowledge":
         action = arguments.knowledge_command
         vault = service.knowledge
+        if getattr(arguments, "space", "knowledge") == "memory":
+            from lambdaforge.agents import KnowledgeService
+
+            vault = KnowledgeService(service.scope, space="memory")
         if action in {"obsidian", "open"}:
             from lambdaforge.agents.obsidian import ObsidianService
 
@@ -436,7 +448,9 @@ def run_ai_command(arguments: argparse.Namespace) -> int:
         else:
             methods = {
                 "status": lambda: service.knowledge_status(),
-                "read": lambda: service.knowledge_read(arguments.note_id),
+                "read": lambda: service.knowledge_read(
+                    arguments.note_id, arguments.space, arguments.revision
+                ),
                 "backlinks": lambda: service.knowledge_backlinks(arguments.note_id),
                 "templates": lambda: service.knowledge_templates(arguments.kind),
                 "search": lambda: service.knowledge_search(
@@ -446,6 +460,7 @@ def run_ai_command(arguments: argparse.Namespace) -> int:
                     arguments.status,
                     arguments.offset,
                     arguments.limit,
+                    mode=arguments.mode, space=arguments.space, author=arguments.author,
                 ),
             }
             response = methods[action]()

@@ -346,7 +346,9 @@ def _isolated_tool(services: AgentServices, name: str, function: Any) -> Any:
                 error=classify_error(error),
             )
 
-    # The wrapper is not a bound method: do not reintroduce its original `self` parameter.
+    # On Python 3.14 wraps can retain the wrapper's deferred **arguments annotations.
+    # Publish the same resolved parameter types as the original bound operation.
+    call.__annotations__ = get_type_hints(function)
     call.__signature__ = inspect.signature(function)  # type: ignore[attr-defined]
     return call
 

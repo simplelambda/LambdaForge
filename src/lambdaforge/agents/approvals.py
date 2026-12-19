@@ -57,6 +57,18 @@ ACTIONS = {
     "jobs.cancel": ActionSpec(
         "OPERATE", "JobService.cancel", frozenset({"job_id"}), frozenset({"job_id"})
     ),
+    "memory.create": ActionSpec(
+        "WRITE_PROJECT",
+        "KnowledgeService",
+        frozenset({"kind", "title", "body", "reason", "source", "evidence_refs", "tags"}),
+        frozenset({"kind", "title", "body", "reason", "source"}),
+    ),
+    "memory.update": ActionSpec(
+        "WRITE_PROJECT",
+        "KnowledgeService",
+        frozenset({"note_id", "revision", "body", "reason", "source"}),
+        frozenset({"note_id", "revision", "body", "reason", "source"}),
+    ),
     "knowledge.create": ActionSpec(
         "WRITE_PROJECT",
         "KnowledgeService",
@@ -189,7 +201,9 @@ class ApprovalService:
             raise ValueError(
                 "Action is too large or contains detectable secrets; do not store secrets in notes."
             )
-        vault = KnowledgeService(self.scope)
+        vault = KnowledgeService(
+            self.scope, space="memory" if action.startswith("memory.") else "knowledge"
+        )
         if action.startswith("knowledge.") and not vault.status()["configured"]:
             raise FileNotFoundError(
                 "Initialize the project knowledge vault through lf ai knowledge init --apply."
@@ -199,11 +213,18 @@ class ApprovalService:
             from lambdaforge.agents.service_adapters.job_actions import JobActions
 
             evidence = JobActions(self.scope, self.jobs).preview(arguments["job_id"])
-        elif action == "knowledge.create":
+        elif action in {"knowledge.create", "memory.create"}:
             vault.prepare_create(**arguments, author_type="ai")
-            target = self.scope.path(f"knowledge/{arguments['kind']}")
+            target = self.scope.path(f"{vault.directory}/{arguments['kind']}")
+            if action == "memory.create":
+                existing = vault.search(kind=arguments["kind"], status="active", limit=100)["items"]
+                if any(
+                    row["metadata"]["title"].casefold() == arguments["title"].casefold()
+                    for row in existing
+                ):
+                    raise ValueError("Already recorded. Propose a revision of the existing memory.")
             evidence = {
-                "vault": "knowledge",
+                "vault": vault.space,
                 "kind": arguments["kind"],
                 "kind_exists": target.exists(),
             }
@@ -366,15 +387,15 @@ class ApprovalService:
         request_id: str,
         *,
         plan_hash: str,
-        channel: Literal["cli", "console"],
+        channel: Literal["cli", "console", "studio"],
         confirmation: str,
     ) -> dict[str, Any]:
         """Trusted local UI boundary ONLY. Never register this method as an MCP tool.
 
-        The caller must be the local interactive CLI or a human Console event handler which
+        The caller must be the local interactive CLI or a human Console/Studio event handler which
         rendered the full proposal. Same-account external shell/Python access is not sandboxed.
         """
-        if channel not in {"cli", "console"} or confirmation != request_id:
+        if channel not in {"cli", "console", "studio"} or confirmation != request_id:
             raise PermissionError("Exact human request-ID confirmation is required.")
         with self._lock():
             record = self._read(request_id)
@@ -395,9 +416,7 @@ class ApprovalService:
     ) -> dict[str, Any]:
         """TTY-only reviewer; redirected stdin cannot become an agent approval shortcut."""
         if not stdin.isatty() or not stderr.isatty():
-            raise PermissionError(
-                "Approval requires a local interactive terminal."
-            )
+            raise PermissionError("Approval requires a local interactive terminal.")
         proposal = self.inspect(request_id, include_arguments=True)
         from rich.console import Console
         from rich.panel import Panel
@@ -482,7 +501,10 @@ class ApprovalService:
             self._audit(record, "claimed")
             self._write(record)
             try:
-                vault = KnowledgeService(self.scope)
+                vault = KnowledgeService(
+                    self.scope,
+                    space="memory" if record["action"].startswith("memory.") else "knowledge",
+                )
                 arguments = record["arguments"]
                 if record["action"] == "jobs.cancel":
                     from lambdaforge.agents.service_adapters.job_actions import JobActions
@@ -490,10 +512,10 @@ class ApprovalService:
                     result = JobActions(self.scope, self.jobs).cancel(
                         arguments["job_id"], record["evidence"]
                     )
-                elif record["action"] == "knowledge.create":
+                elif record["action"] in {"knowledge.create", "memory.create"}:
                     result = vault.create(**arguments, author_type="ai")
-                elif record["action"] == "knowledge.update":
-                    result = vault.update(**arguments)
+                elif record["action"] in {"knowledge.update", "memory.update"}:
+                    result = vault.update(**arguments, editor="ai")
                 elif record["action"] == "knowledge.export":
                     result = vault.export(**arguments, plan_hash=record["evidence"]["plan_hash"])
                 else:
