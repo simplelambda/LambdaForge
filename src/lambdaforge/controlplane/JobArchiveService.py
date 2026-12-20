@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass
@@ -42,6 +43,11 @@ class ArchivePlan:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+    @property
+    def plan_hash(self) -> str:
+        """Stable approval digest of the complete preview, excluding the digest itself."""
+        return hashlib.sha256(json.dumps(self.to_dict(), sort_keys=True).encode()).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,7 +240,9 @@ class JobArchiveService:
             return value
         return relocated_path(value, plan.source_path, plan.destination_path)
 
-    def archive(self, record: JobRecord, *, dry_run: bool = True) -> ArchivePlan | ArchiveStatus:
+    def archive(
+        self, record: JobRecord, *, dry_run: bool = True, plan_hash: str | None = None
+    ) -> ArchivePlan | ArchiveStatus:
         if type(dry_run) is not bool:
             raise TypeError("Archive dry_run must be an explicit boolean.")
         if dry_run:
@@ -246,7 +254,13 @@ class JobArchiveService:
             timeout_seconds=0.1,
             poll_interval_seconds=0.025,
         ):
-            return self._apply(self.jobs.store.get(record.job_id))
+            current = self.jobs.store.get(record.job_id)
+            if plan_hash is None:
+                return self._apply(current)
+            plan = self.status(current).plan or self._plan(current)
+            if plan.job_id != record.job_id or plan.plan_hash != plan_hash:
+                raise ValueError("Archive plan changed. Review the current preview.")
+            return self._apply(current, reviewed=plan)
 
     def _plan(self, record: JobRecord) -> ArchivePlan:
         policy = self.policy(record.cluster)
@@ -371,14 +385,16 @@ class JobArchiveService:
         self.jobs.store.merge_metadata(status.job_id, {"archive": status.to_dict()}, durable=True)
         return status
 
-    def _apply(self, record: JobRecord) -> ArchiveStatus:
+    def _apply(self, record: JobRecord, *, reviewed: ArchivePlan | None = None) -> ArchiveStatus:
         from dataclasses import replace
 
         status = self.status(record)
         if status.state == "archived":
             return status
         try:
-            plan = status.plan or self._plan(record)
+            plan = reviewed or status.plan or self._plan(record)
+            if plan.job_id != record.job_id or status.job_id != record.job_id:
+                raise ValueError("Archive identity differs from the original Job.")
             status = replace(status, plan=plan)
             destination = self._destination(plan)
             project = self.jobs.store.project or self.jobs.catalog.project

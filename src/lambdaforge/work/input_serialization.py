@@ -138,8 +138,14 @@ def _resolve_inputs(
                             f"Prepared artifact bindings file missing or symbolic: {bindings_file}"
                         )
                     raw_bindings = json.loads(bindings_file.read_text(encoding="utf-8"))
-                    entry = raw_bindings.get(artifact_id) if isinstance(raw_bindings, Mapping) else None
-                    if not isinstance(entry, Mapping) or not entry.get("path") or not entry.get("content_hash"):
+                    entry = (
+                        raw_bindings.get(artifact_id) if isinstance(raw_bindings, Mapping) else None
+                    )
+                    if (
+                        not isinstance(entry, Mapping)
+                        or not entry.get("path")
+                        or not entry.get("content_hash")
+                    ):
                         raise KeyError(
                             f"Prepared artifact binding missing for {artifact_id!r}; "
                             "workers cannot perform ad-hoc transfer or substitute artifacts."
@@ -148,7 +154,8 @@ def _resolve_inputs(
                     expected_hash = str(entry["content_hash"])
                     if bound_path.is_symlink() or not bound_path.exists():
                         raise FileNotFoundError(
-                            f"Prepared artifact {artifact_id!r} missing or symbolic at {bound_path}."
+                            f"Prepared artifact {artifact_id!r} missing or symbolic "
+                            f"at {bound_path}."
                         )
                     actual_hash, _sz, _files = canonical_path_manifest(bound_path)
                     if actual_hash != expected_hash:
@@ -217,7 +224,7 @@ def _resolve_inputs(
                     source_dir=source_dir,
                 ).resolve(reference)
                 path = Path(resolution.location.uri)
-                content_id = (
+                dataset_id = (
                     str(
                         resolution.identity.get("content_id")
                         or resolution.identity.get("dataset_id")
@@ -225,12 +232,12 @@ def _resolve_inputs(
                     )
                     or None
                 )
-                verify_dataset_pin(reference.selector, content_id)
+                verify_dataset_pin(reference.selector, dataset_id)
                 record = WorkInput(
-                    name, "dataset", resolution.exact_reference, path, content_id=content_id
+                    name, "dataset", resolution.exact_reference, path, content_id=dataset_id
                 )
                 inputs[name] = record
-                return path, {"dataset": resolution.exact_reference, "content_id": content_id}
+                return path, {"dataset": resolution.exact_reference, "content_id": dataset_id}
             resolved: dict[str, Any] = {}
             identities: dict[str, Any] = {}
             for key, nested in item.items():
@@ -473,4 +480,16 @@ class _Tee:
         self.first.flush()
         self.second.flush()
 
-__all__ = ['_Tee', '_bound_path_fingerprint', '_code_identity', '_consumer_package', '_identity_values', '_path_fingerprint', '_resolve_inputs', '_seed', '_work_resources', '_work_result_from_mapping']
+
+__all__ = [
+    "_Tee",
+    "_bound_path_fingerprint",
+    "_code_identity",
+    "_consumer_package",
+    "_identity_values",
+    "_path_fingerprint",
+    "_resolve_inputs",
+    "_seed",
+    "_work_resources",
+    "_work_result_from_mapping",
+]

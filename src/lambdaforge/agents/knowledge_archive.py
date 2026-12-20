@@ -40,11 +40,15 @@ def _validate_event(value: Any, scope: ProjectScope) -> None:
         if export
         else {"note_id", "note_author_type", "previous_revision", "revision"}
     )
+    if isinstance(value, dict) and value.get("schema_version") == 2:
+        fields.add("space")
+        if value.get("space") not in {"memory", "knowledge"}:
+            raise ValueError("Invalid journal space.")
     if (
         not isinstance(value, dict)
         or set(value) != fields
         or type(value.get("schema_version")) is not int
-        or value["schema_version"] != 1
+        or value["schema_version"] not in (1, 2)
         or value.get("project_id") != scope.project.project_id
         or value.get("action") not in {"create", "update", "link", "export", "purge"}
         or value.get("state") not in {"intent", "committed"}
@@ -242,7 +246,13 @@ class KnowledgeArchive:
             inventory, _ = self._snapshot()
             if hashlib.sha256(_encode(inventory)).hexdigest() != plan["inventory_hash"]:
                 raise ValueError("Knowledge changed during export; preview again.")
-            event = {"event_id": uuid4().hex, "action": "export", "plan_hash": plan_hash}
+            event = {
+                "schema_version": 2,
+                "space": vault.space,
+                "event_id": uuid4().hex,
+                "action": "export",
+                "plan_hash": plan_hash,
+            }
             append_event(vault.scope, {**event, "state": "intent"})
             descriptor, temporary = tempfile.mkstemp(prefix=".lf-knowledge-", dir=target.parent)
             try:

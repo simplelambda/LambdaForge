@@ -78,7 +78,7 @@ def test_notes_survive_sessions_external_edits_and_index_removal(project):
     (second.cache / "index.sqlite3").unlink()
     third = KnowledgeService(ProjectScope(project))
     assert third.search("updated")["items"]
-    assert third.status()["semantic_search"] is False
+    assert third.status()["semantic_search"] is True
 
 
 def test_revision_conflict_pagination_backlinks_and_exact_evidence(project):
@@ -137,7 +137,10 @@ def test_metadata_reads_do_not_import_project_code_and_errors_are_structured(pro
     assert service.inspect_config("bad.yaml").error.code == "INVALID_ARGUMENT"
     assert service.inspect_config("../other.yaml").status == "error"
     models = service.list_model_catalog("Transformer")
-    assert models.status == "ok" and models.data["items"]
+    from lambdaforge.integrations.lambdamodels import catalog
+
+    assert models.status == "ok"
+    assert bool(models.data["items"]) == catalog.is_available()
     assert all(row["signature_loaded"] is False for row in models.data["items"])
     narrowed = AgentServices(project, toolsets=("core",))
     assert narrowed.inspect_config("work.yaml").error.code == "PERMISSION_DENIED"

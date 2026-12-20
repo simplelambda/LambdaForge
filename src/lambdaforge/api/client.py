@@ -940,9 +940,11 @@ class LambdaForgeAPI:
 
         return retire(self, key, plan_hash)
 
-    def archive_job(self, job_id: str, *, dry_run: bool = True) -> ArchivePlan | ArchiveStatus:
+    def archive_job(
+        self, job_id: str, *, dry_run: bool = True, plan_hash: str | None = None
+    ) -> ArchivePlan | ArchiveStatus:
         """Preview or archive one terminal Job."""
-        return self.jobs.archive_job(job_id, dry_run=dry_run)
+        return self.jobs.archive_job(job_id, dry_run=dry_run, plan_hash=plan_hash)
 
     def archive_work(self, selector: str, *, dry_run: bool = True) -> ArchivePlan | ArchiveStatus:
         """Preview or archive the current native Job of a Work or Study."""

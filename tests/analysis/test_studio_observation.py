@@ -105,8 +105,9 @@ def owned_local(tmp_path: Path) -> tuple[JobService, JobRecord, Path]:
             "project_root": str(project),
         },
     )
-    jobs = JobService.__new__(JobService)
-    jobs.catalog = ClusterCatalog({"local": ClusterProfile("local")})
+    from lambdaforge.controlplane.JobStore import JobStore
+
+    jobs = JobService(ClusterCatalog({"local": ClusterProfile("local")}), JobStore(tmp_path/"jobs"))
     return jobs, record, run / "metrics.jsonl"
 
 

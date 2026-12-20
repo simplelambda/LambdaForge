@@ -113,3 +113,40 @@ def test_retirement_keeps_native_retention_and_recovers_partial_apply(scope, mon
     result = api.retire_lineage("job-exact", plan_hash=plan["plan_hash"])
     assert result["removed"] == ["job-child", "job-exact"]
     assert api.retire_lineage("job-exact", plan_hash=plan["plan_hash"]) == result
+
+
+def test_retirement_crash_after_native_delete_reconciles_without_replay(scope, monkeypatch):
+    from lambdaforge.api import LambdaForgeAPI
+    from lambdaforge.controlplane.jobs import JobRecord, JobState
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(scope.root / "state"))
+    api = LambdaForgeAPI(project_root=scope.root)
+    now = "2026-10-12T10:00:00+00:00"
+    record = JobRecord(
+        "job-retired",
+        "local",
+        "local",
+        None,
+        JobState.FAILED,
+        ("fixture",),
+        str(scope.root / "work"),
+        {},
+        now,
+        now,
+    )
+    api.job_store.write(record)
+    plan = api.retire_lineage(record.job_id)
+    delete = api.jobs.delete
+    calls = []
+
+    def interrupt(identifier, **kwargs):
+        calls.append(identifier)
+        delete(identifier, **kwargs)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(api.jobs, "delete", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        api.retire_lineage(record.job_id, plan_hash=plan["plan_hash"])
+    result = api.retire_lineage(record.job_id, plan_hash=plan["plan_hash"])
+    assert result["absent_after_claim"] == calls == [record.job_id]
+    assert result["state"] == "complete"

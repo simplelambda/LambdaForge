@@ -168,10 +168,6 @@ def capabilities(services: Any) -> list[dict[str, Any]]:
             "Public/network MCP deployment and OAuth gateway are not supported; "
             "local paired HTTP does not authorize network exposure.",
         ),
-        (
-            "knowledge.semantic",
-            "Semantic retrieval is not enabled; textual search remains usable offline.",
-        ),
     ):
         rows.append(
             {

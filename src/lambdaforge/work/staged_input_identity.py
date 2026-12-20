@@ -275,7 +275,7 @@ def original_file_bindings(
             )
         )
         parameters = authored.get("with", {})
-        bundled = bundle.get("config", {})
+        bundled: Mapping[str, Any] = bundle.get("config", {})
         bundled = (
             bundled
             if "run" in bundled

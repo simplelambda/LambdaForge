@@ -13,6 +13,8 @@ from lambdaforge.diagnostics.models import ErrorCategory, LambdaForgeError, Retr
 
 ErrorCode = Literal[
     "NOT_FOUND",
+    "RECORD_ARCHIVED",
+    "INDEX_STALE",
     "AMBIGUOUS_SELECTOR",
     "INVALID_ARGUMENT",
     "SCIENTIFIC_INCOMPATIBILITY",

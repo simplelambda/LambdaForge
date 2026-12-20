@@ -11,10 +11,10 @@ from typing import Any
 
 import numpy as np
 import pytest
-import torch
-from torch.utils.data import Dataset
 
-from lambdaforge.data import (
+torch = pytest.importorskip("torch", reason="PyTorch Dataset interoperability suite")
+
+from lambdaforge.data import (  # noqa: E402
     CacheIntegrityError,
     CacheRecordCodec,
     DatasetCache,
@@ -24,9 +24,11 @@ from lambdaforge.data import (
     MemoryMappedCacheBackend,
     NumpyDatasetSerializer,
 )
-from tests.fixtures.CacheBlockedWriterJob import CacheBlockedWriterJob
-from tests.fixtures.CacheCrashJob import CacheCrashJob
-from tests.fixtures.CacheWriterJob import CacheWriterJob
+from tests.fixtures.CacheBlockedWriterJob import CacheBlockedWriterJob  # noqa: E402
+from tests.fixtures.CacheCrashJob import CacheCrashJob  # noqa: E402
+from tests.fixtures.CacheWriterJob import CacheWriterJob  # noqa: E402
+
+Dataset = torch.utils.data.Dataset
 
 
 class VersionedDataset(Dataset[Any]):

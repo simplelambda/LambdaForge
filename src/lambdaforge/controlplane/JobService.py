@@ -62,9 +62,11 @@ class JobService:
         """Set or disable the archive policy in the current project catalog."""
         return self.catalog.set_archive_policy(cluster, policy)
 
-    def archive_job(self, job_id: str, *, dry_run: bool = True) -> ArchivePlan | ArchiveStatus:
+    def archive_job(
+        self, job_id: str, *, dry_run: bool = True, plan_hash: str | None = None
+    ) -> ArchivePlan | ArchiveStatus:
         """Preview or apply the configured archive to an exact Job."""
-        return self.archives.archive(self.store.get(job_id), dry_run=dry_run)
+        return self.archives.archive(self.store.get(job_id), dry_run=dry_run, plan_hash=plan_hash)
 
     def archive_status(self, job_id: str) -> ArchiveStatus:
         """Return the persisted archive placement without probing any provider."""

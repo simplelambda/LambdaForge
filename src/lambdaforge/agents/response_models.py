@@ -28,6 +28,39 @@ class ObjectPagePayload(TypedDict):
     next_offset: int | None
 
 
+class SearchPayload(ObjectPagePayload):
+    requested_mode: str
+    mode: str
+    warnings: list[str]
+    error_code: str | None
+
+
+class ContextPayload(TypedDict):
+    items: list[dict[str, Any]]
+    budget: int
+    used: int
+    unit: str
+    agent: str
+    methods: dict[str, str]
+    warnings: list[str]
+    trust: str
+
+
+class IndexPayload(TypedDict):
+    space: str
+    configured: bool
+    configuration: dict[str, Any]
+    fingerprint: str
+    installed: bool
+    available: bool
+    enabled: bool
+    compatible: bool
+    up_to_date: bool
+    state: str
+    processed: int
+    pending: int | None
+
+
 class JobPayload(TypedDict):
     """Exact saved Job observation, including independent operational/recovery facts."""
 
@@ -107,6 +140,18 @@ class CancellationRequest(CancellationPlan):
 
 
 RESPONSE_TYPES: dict[str, Any] = {
+    "knowledge.semantic": IndexPayload,
+    "knowledge.context": ContextPayload,
+    **dict.fromkeys(
+        (
+            "knowledge.search",
+            "knowledge.list",
+            "knowledge.hypotheses",
+            "knowledge.questions",
+            "knowledge.decisions",
+        ),
+        SearchPayload,
+    ),
     "framework.version": FrameworkVersionPayload,
     "framework.api.work": WorkApiPayload,
     "project.structure": PathPagePayload,

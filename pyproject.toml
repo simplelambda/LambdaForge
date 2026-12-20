@@ -28,6 +28,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+embeddings = ["sentence-transformers>=5,<8"]
 sql-postgresql = ["psycopg[binary]>=3.2,<4"]
 agents = [
     "mcp>=2.3,<2.4",
@@ -98,6 +99,7 @@ lambdaforge = [
 "share/lambdaforge/examples" = [
     "examples/isolated_tools.toml",
     "examples/agent_gui.py",
+    "examples/knowledge_memory.py",
     "examples/lambdaforge.clusters.yaml",
     "examples/input.txt",
     "examples/work.py",
@@ -120,6 +122,8 @@ lambdaforge = [
     "docs/ai/IMPLEMENTATION.es.md",
     "docs/ai/FRAMEWORK_CONTRACTS.md",
     "docs/ai/AGENT_GUIDE.es.md",
+    "docs/ai/KNOWLEDGE_INTEGRATION.md",
+    "docs/ai/KNOWLEDGE_INTEGRATION.es.md",
 ]
 "share/lambdaforge/examples/work_results" = [
     "examples/work_results/README.md",
@@ -158,6 +162,9 @@ warn_redundant_casts = true
 
 [[tool.mypy.overrides]]
 module = [
+    "torch",
+    "torch.*",
+    "sentence_transformers.*",
     "keyring",
     "mcp.*",
     "pydantic",

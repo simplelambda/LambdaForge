@@ -109,6 +109,8 @@ def operation(
                 data = redact(function(self, *args, **kwargs))
                 if not isinstance(data, dict):
                     raise TypeError("An agent operation must return a structured object.")
+                if specification.toolset == "knowledge":
+                    self.restrict_note_relations(data)
                 encoded = json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
                 if len(encoded) > _MAX_REPLY:
                     raise OverflowError("Response exceeds 512 KiB; request a smaller page/detail.")

@@ -42,7 +42,7 @@ class MemberFilters:
             filters = []
         if not isinstance(filters, (list, tuple)) or len(filters) > 16:
             raise ValueError("Dataset member filters require at most 16 predicates.")
-        self.predicates = []
+        self.predicates: list[tuple[str, str, str, Any]] = []
         for item in filters:
             if not isinstance(item, Mapping) or set(item) - {"field", "operator", "value"}:
                 raise ValueError("Invalid dataset member predicate.")

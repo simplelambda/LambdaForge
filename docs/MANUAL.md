@@ -6865,17 +6865,18 @@ Standards: [MCP](https://modelcontextprotocol.io/specification/latest),
 
 ## Project memory and local retirement
 
-The local Studio build adds `KnowledgeService(scope, space="memory")`. The default space
+Use `KnowledgeService(scope, space="memory")`. The default space
 is `knowledge`. Each vault stores Markdown under its own root, `agent-memory/` or
-`knowledge/`. Initialize explicitly. Version 1 defaults to personal knowledge and is
-upgraded on edit. Version 2 records space, editor, source and reason. Use `history`,
+`knowledge/`. Initialize explicitly. Versions 1 and 2 upgrade on edit. Version 3 adds typed relations,
+optional epistemic labels and approval IDs to the provenance fields.
+See [AIStudio integration and recovery](ai/KNOWLEDGE_INTEGRATION.md). Use `history`,
 `revision` and `restore` with an exact current revision. Archive before permanent
 `purge`. Purge removes active Markdown and managed snapshots. Audit, backups, reviewed
 requests and old index backups have independent retention.
 
 Search accepts text, semantic or hybrid mode. The offline concept vector covers a limited
 English and Spanish research vocabulary. Python callers can supply a local encoder and a
-unique model/configuration ID. SQLite caches overlapping chunks by revision. Rebuild only
+unique model/configuration ID. SQLite caches Markdown chunks by revision. Rebuild only
 the derived index. Back up the entire closed project including hidden .lambdaforge data.
 Keep the explicit project_id in pyproject.toml when relocating. Agent edits require human
 review through ApprovalService. Proposals expire after at most 900 seconds.
@@ -6892,3 +6893,12 @@ dependents, or one exact local Execution. Reapply with its plan_hash after revie
 Active, unknown, retained or archived Jobs are protected. The service records progress
 under .lambdaforge/retirements. Retry a partial operation with the same digest while
 the remaining scope matches. Inspect changed scope and preview again before confirming.
+
+For the optional CPU model, use the `embeddings` extra and bind an already provisioned
+local snapshot. `knowledge_index_status` reports coverage. `knowledge_context` defaults
+to active project memory. See the [integration guide](ai/KNOWLEDGE_INTEGRATION.md)
+for scoped MCP grants, lexical fallback, approvals and portable backups.
+
+Pass the reviewed `plan_hash` to `archive_job` on apply. A failed managed installation
+with a matching native failure record can be moved to a sibling quarantine on retry.
+Unidentified prefixes remain protected. Quarantine consumes disk until reviewed.

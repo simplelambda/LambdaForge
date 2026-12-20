@@ -2908,3 +2908,26 @@ A separate offline check of real adapters observed Claude listing tools and load
 a session. Codex and Antigravity required login. The tested move used two disposable
 local profiles. Account-backed tool use, prolonged research and independent machines
 remain unverified. Keep unknown operations unresolved without authoritative evidence.
+
+### December 20, 2026 · Project memory integration candidate
+
+See the [consumer guide](KNOWLEDGE_INTEGRATION.md) and
+[technical report with benchmark results](KNOWLEDGE_INTEGRATION.es.md).
+Base `f8aeff03` remains release 0.19.0. `tools/build_memory_wheel.py` labels a
+disposable integration build `0.19.0+memory.1`. No change to Studio's pinned release.
+
+Local checks included 192 core tests, 177 focused native tests with three optional
+skips, 44 recovery and isolation tests, and 49 installed-wheel tests with the official
+MCP SDK. Three further migration cases check V1/V2 preservation. Counts overlap across
+runs. The optional protocol modules skipped in the native environment ran in the
+installed environment. The opt-in Codex client was not exercised. A temporary copy
+of the Studio Linux backend with the candidate pin and digest passed 81 tests.
+The desktop interface, authenticated sessions and physical clusters remain unverified.
+
+[CI on the original revision](https://github.com/simplelambda/LambdaForge/actions/runs/50511519419)
+failed during collection and type checking. CI now separates collection without Torch,
+installed package checks, CPU Torch regressions and protocol checks. Local Ruff, mypy
+and lightweight collection passed. A full checkout run was interrupted at 23 percent.
+The observed failures were reproduced and corrected in focused runs. Run the entire
+suite on an adequately provisioned host and check the next hosted workflow before
+release. No remote build for this worktree has been demonstrated.

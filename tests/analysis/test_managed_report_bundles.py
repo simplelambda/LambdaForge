@@ -476,14 +476,17 @@ def test_remote_reader_cancellation_or_deadline_terminates_only_reader(tmp_path,
         yield SimpleNamespace(owner=Owner(), stdout=Stalled(), wait=lambda: None)
 
     owner = tmp_path / "job-fixture"
-    source = {"owner": str(owner / "work/execution")}
-    jobs = SimpleNamespace(
-        get=lambda *a, **kw: SimpleNamespace(
-            cluster="local", work_dir=str(owner / "work"), command=(), metadata={}
-        ),
-        catalog=SimpleNamespace(get=lambda key: ClusterProfile("local")),
-        factory=SimpleNamespace(transport=lambda profile: SimpleNamespace(stream=stream)),
-    )
+    from unittest.mock import Mock
+
+    from lambdaforge.controlplane import ClusterCatalog, JobService, JobStore
+
+    source = {"owner": str(owner / "work/execution"), "run_dir": "runs/run-fixture"}
+    profile = ClusterProfile("local")
+    jobs = JobService(ClusterCatalog({"local": profile}), JobStore(tmp_path / "records"))
+    jobs.get = Mock(return_value=SimpleNamespace(
+        job_id="job-fixture", cluster="local", work_dir=str(owner / "work"), command=(), metadata={}
+    ))
+    jobs._provider = Mock(return_value=(profile, SimpleNamespace(stream=stream), None))
     started = time.monotonic()
     with pytest.raises(InterruptedError):
         remote_asset(

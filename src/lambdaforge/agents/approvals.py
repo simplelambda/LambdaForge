@@ -66,7 +66,7 @@ ACTIONS = {
     "memory.update": ActionSpec(
         "WRITE_PROJECT",
         "KnowledgeService",
-        frozenset({"note_id", "revision", "body", "reason", "source"}),
+        frozenset({"note_id", "revision", "body", "reason", "source", "relations"}),
         frozenset({"note_id", "revision", "body", "reason", "source"}),
     ),
     "knowledge.create": ActionSpec(
@@ -78,7 +78,7 @@ ACTIONS = {
     "knowledge.update": ActionSpec(
         "WRITE_PROJECT",
         "KnowledgeService",
-        frozenset({"note_id", "revision", "body"}),
+        frozenset({"note_id", "revision", "body", "relations", "reason", "source"}),
         frozenset({"note_id", "revision", "body"}),
     ),
     "knowledge.link": ActionSpec(
@@ -87,6 +87,15 @@ ACTIONS = {
         frozenset({"note_id", "revision", "target_id"}),
         frozenset({"note_id", "revision", "target_id"}),
     ),
+    **{
+        f"{space}.archive": ActionSpec(
+            "WRITE_PROJECT",
+            "KnowledgeService",
+            frozenset({"note_id", "revision", "reason", "source"}),
+            frozenset({"note_id", "revision", "reason", "source"}),
+        )
+        for space in ("memory", "knowledge")
+    },
     "knowledge.export": ActionSpec(
         "WRITE_PROJECT",
         "KnowledgeService",
@@ -94,6 +103,11 @@ ACTIONS = {
         frozenset({"destination"}),
     ),
 }
+
+
+NOTE_ACTIONS = frozenset(
+    name for name, spec in ACTIONS.items() if spec.service == "KnowledgeService"
+)
 
 
 class ApprovalService:
@@ -204,7 +218,7 @@ class ApprovalService:
         vault = KnowledgeService(
             self.scope, space="memory" if action.startswith("memory.") else "knowledge"
         )
-        if action.startswith("knowledge.") and not vault.status()["configured"]:
+        if action in NOTE_ACTIONS and not vault.status()["configured"]:
             raise FileNotFoundError(
                 "Initialize the project knowledge vault through lf ai knowledge init --apply."
             )
@@ -217,12 +231,16 @@ class ApprovalService:
             vault.prepare_create(**arguments, author_type="ai")
             target = self.scope.path(f"{vault.directory}/{arguments['kind']}")
             if action == "memory.create":
-                existing = vault.search(kind=arguments["kind"], status="active", limit=100)["items"]
-                if any(
-                    row["metadata"]["title"].casefold() == arguments["title"].casefold()
-                    for row in existing
-                ):
-                    raise ValueError("Already recorded. Propose a revision of the existing memory.")
+                for path in target.glob("*.md"):
+                    other = vault._read(path.relative_to(self.scope.root).as_posix())["metadata"]
+                    if (
+                        other["status"] == "active"
+                        and other["title"].strip().casefold()
+                        == arguments["title"].strip().casefold()
+                    ):
+                        raise ValueError(
+                            "Already recorded. Propose a revision of the existing memory."
+                        )
             evidence = {
                 "vault": vault.space,
                 "kind": arguments["kind"],
@@ -236,11 +254,17 @@ class ApprovalService:
             for name in ("note_id", "revision", "target_id"):
                 if name in arguments and not isinstance(arguments[name], str):
                     raise ValueError("Note identity and revision must be text.")
-            current = (
-                vault.prepare_link(**arguments)
-                if action == "knowledge.link"
-                else vault.prepare_update(**arguments)
-            )
+            if action in {"memory.archive", "knowledge.archive"}:
+                note = vault.read(arguments["note_id"])
+                current = vault.prepare_update(**arguments, body=note["body"], editor="ai")
+            elif action == "knowledge.link":
+                current = vault.prepare_link(**arguments)
+            else:
+                current = vault.prepare_update(**arguments, editor="ai")
+            if current["metadata"]["status"] == "archived":
+                raise AgentOperationError(
+                    "RECORD_ARCHIVED", "Restore the note through a human reviewer first."
+                )
             evidence = {"path": current["path"], "revision": current["revision"]}
             if action == "knowledge.link":
                 evidence["target_revision"] = current["target_revision"]
@@ -274,6 +298,13 @@ class ApprovalService:
             plan = self.preview(action, arguments)
             existing = self._records()
             for record in existing:
+                if (
+                    action in NOTE_ACTIONS
+                    and record["arguments_hash"] == plan["arguments_hash"]
+                    and record["action"] == action
+                    and record["state"] in {"applying", "applied"}
+                ):
+                    return self._public(record)
                 if (
                     record["plan_hash"] == plan["plan_hash"]
                     and record["state"] in {"pending", "approved"}
@@ -331,11 +362,7 @@ class ApprovalService:
         record = self._read(request_id)
         return {
             **self._public(record),
-            **(
-                {"result": record["result"]}
-                if record["action"] == "jobs.cancel" and "result" in record
-                else {}
-            ),
+            **({"result": record["result"]} if "result" in record else {}),
             **({"arguments": record["arguments"]} if include_arguments else {}),
         }
 
@@ -418,22 +445,12 @@ class ApprovalService:
         if not stdin.isatty() or not stderr.isatty():
             raise PermissionError("Approval requires a local interactive terminal.")
         proposal = self.inspect(request_id, include_arguments=True)
-        from rich.console import Console
-        from rich.panel import Panel
-        from rich.table import Table
-        from rich.text import Text
-
-        console = Console(file=stderr)
-        table = Table("Field", "Exact value", show_lines=True)
-        for key in ("project_id", "request_id", "action", "plan_hash", "expires_at", "effect"):
-            table.add_row(key, Text(str(proposal[key])))
-        console.print(table)
-        for key, value in proposal["evidence"].items():
-            console.print(Panel(Text(str(value)), title=f"Evidence · {key}"))
-        for key, value in proposal["arguments"].items():
-            console.print(Panel(Text(str(value)), title=key))
-        console.print(
-            "Review all values. Type the full request ID to approve, or Enter to decline:"
+        # Escape terminal control characters in every untrusted proposal field.
+        print(json.dumps(proposal, indent=2, ensure_ascii=True), file=stderr)
+        print(
+            "Review all values. Type the full request ID to approve, or Enter to decline.",
+            file=stderr,
+            flush=True,
         )
         return self.approve_local(
             request_id, plan_hash=plan_hash, channel="cli", confirmation=stdin.readline().strip()
@@ -477,6 +494,50 @@ class ApprovalService:
                 "PLAN_STALE", "Approved arguments/evidence have changed; propose and review again."
             )
 
+    def reconcile(self, request_id: str) -> dict[str, Any]:
+        """Resolve a lost application receipt without replaying or granting any action."""
+        with self._lock():
+            record = self._read(request_id)
+            action = record["action"]
+            if (
+                record["state"] not in {"applying", "failed"}
+                or action not in NOTE_ACTIONS
+                or action == "knowledge.export"
+                or not record["approval"]
+            ):
+                return self.inspect(request_id)
+            vault = KnowledgeService(self.scope, space=action.split(".")[0])
+            args = record["arguments"]
+            key = args.get("note_id") or vault._request_note_id(request_id)
+            with vault._lock():
+                try:
+                    note = vault.read(key)
+                except AgentOperationError as exc:
+                    if exc.code != "NOT_FOUND":
+                        raise
+                    return self.inspect(request_id)
+                if note["metadata"].get("approval_id") != request_id:
+                    return self.inspect(request_id)
+                cursor = 0
+                while True:
+                    entries = vault.audit(cursor=cursor, limit=100)
+                    if any(
+                        event["state"] == "committed"
+                        and event["note_id"] == key
+                        and event["revision"] == note["revision"]
+                        and event["previous_revision"] == args.get("revision")
+                        for event in entries["items"]
+                    ):
+                        record["state"] = "applied"
+                        record["result"] = {"note_id": key, "revision": note["revision"]}
+                        self._write(record)
+                        self._audit(record, "reconciled")
+                        break
+                    if entries["next_cursor"] is None:
+                        break
+                    cursor = entries["next_cursor"]
+            return self.inspect(request_id)
+
     def apply(
         self, request_id: str, *, plan_hash: str, permissions: tuple[Permission, ...]
     ) -> dict[str, Any]:
@@ -505,6 +566,7 @@ class ApprovalService:
                     self.scope,
                     space="memory" if record["action"].startswith("memory.") else "knowledge",
                 )
+                vault._approval_id = request_id
                 arguments = record["arguments"]
                 if record["action"] == "jobs.cancel":
                     from lambdaforge.agents.service_adapters.job_actions import JobActions
@@ -513,7 +575,9 @@ class ApprovalService:
                         arguments["job_id"], record["evidence"]
                     )
                 elif record["action"] in {"knowledge.create", "memory.create"}:
-                    result = vault.create(**arguments, author_type="ai")
+                    result = vault.create(**arguments, author_type="ai", request_id=request_id)
+                elif record["action"] in {"knowledge.archive", "memory.archive"}:
+                    result = vault.archive(**arguments)
                 elif record["action"] in {"knowledge.update", "memory.update"}:
                     result = vault.update(**arguments, editor="ai")
                 elif record["action"] == "knowledge.export":

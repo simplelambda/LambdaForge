@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from lambdaforge.agents.scope import ProjectScope
@@ -37,8 +38,51 @@ def retire(api: LambdaForgeAPI, key: str, confirmation: str) -> dict[str, Any]:
                     or original["project"] != scope.project.project_id
                 ):
                     raise ValueError("Invalid retirement receipt.")
+                ids = [row["id"] for row in original["records"]]
+                if previous["removed"] != ids[: len(previous["removed"])]:
+                    raise ValueError("Invalid retirement progress.")
                 if previous["state"] == "complete":
+                    if previous["removed"] != ids:
+                        raise ValueError("Incomplete retirement receipt.")
                     return previous
+                claimed = previous.get("deleting")
+                if claimed:
+                    if ids[len(previous["removed"]) :][:1] != [claimed]:
+                        raise ValueError("Retirement claim differs from the reviewed scope.")
+                    if key.startswith("job-"):
+                        roots = [api.job_store.root, api.job_store.legacy_root]
+                        absent = True
+                        for root in roots:
+                            if root is None:
+                                continue
+                            if root == api.job_store.root and not root.is_dir():
+                                raise ValueError("Job storage unavailable. Inspect the claim.")
+                            for suffix in (".json", ".events.jsonl"):
+                                path = root / (claimed + suffix)
+                                try:
+                                    path.lstat()
+                                except FileNotFoundError:
+                                    continue
+                                absent = False
+                    else:
+                        native = api.results.delete(key)
+                        directory = Path(native["execution_dir"])
+                        absent = (
+                            native.get("already_deleted") is True
+                            and native["work"]["execution_id"] == claimed
+                            and directory.name == claimed
+                            and directory.parent.parent == api.results.root
+                            and not directory.exists()
+                            and not directory.is_symlink()
+                        )
+                    if absent:
+                        previous["removed"].append(claimed)
+                        previous.setdefault("absent_after_claim", []).append(claimed)
+                        previous.pop("deleting")
+                        if claimed == key:
+                            previous["state"] = "complete"
+                            atomic_write_json(scope.path(receipt, internal=True), previous)
+                            return previous
         records: list[dict[str, Any]] = []
         if key.startswith("job-"):
             pending = [key]
@@ -70,6 +114,8 @@ def retire(api: LambdaForgeAPI, key: str, confirmation: str) -> dict[str, Any]:
             records.reverse()
         else:
             plan = api.results.delete(key)
+            if plan.get("already_deleted"):
+                raise ValueError("Inspect the existing deletion receipt before continuing.")
             selected = plan.get("work", {})
             if selected.get("execution_id") != key:
                 raise ValueError("Select a current exact Execution.")
@@ -98,11 +144,14 @@ def retire(api: LambdaForgeAPI, key: str, confirmation: str) -> dict[str, Any]:
         atomic_write_json(journal, result)
         try:
             for entry in records:
+                result["deleting"] = entry["id"]
+                atomic_write_json(journal, result)
                 if key.startswith("job-"):
                     api.jobs.delete(entry["id"], deleting_jobs=[r["id"] for r in records])
                 else:
                     api.results.delete(key, apply=True)
                 result["removed"].append(entry["id"])
+                result.pop("deleting")
                 atomic_write_json(journal, result)
             result["state"] = "complete"
         except Exception:

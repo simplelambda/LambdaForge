@@ -2,7 +2,7 @@
 
 Conda prefixes and Python environments are not relocatable directory trees. Installers
 must see the lifetime prefix; only the readiness receipt is atomically published.
-Existing prefixes, including incomplete builds, are never repaired or removed here.
+Unidentified prefixes stay in place. A recorded failed build can be quarantined for retry.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ class EnvironmentPublication:
     def build(transport: Transport, python: str, target: PurePosixPath) -> Iterator[None]:
         """Reserve a fresh final path; preserve failed builds for reference-aware GC."""
         token = uuid4().hex
-        claim = """import json,os,pathlib,shutil,sys
+        claim = """import json,os,pathlib,re,sys
 p=pathlib.Path(sys.argv[1]); token=sys.argv[2]; contract=sys.argv[3]
 if not p.name.startswith(('env-','deps-')) or any(v.is_symlink() for v in (p,*p.parents)):
  raise SystemExit('Unsafe managed installation prefix: '+str(p))
@@ -40,11 +40,22 @@ p.parent.mkdir(parents=True,exist_ok=True)
 try:
  p.mkdir()
 except FileExistsError:
- if p.is_symlink() or (p/'.lambdaforge-environment.json').exists():
+ if p.is_symlink() or os.path.lexists(p/'.lambdaforge-environment.json'):
   raise SystemExit('Managed prefix already exists with a readiness receipt or symlink: '+str(p))
+ receipt=p/'.lambdaforge-publication.json'
+ message='Managed prefix without a reusable readiness receipt preserved: '+str(p)
+ if receipt.is_symlink() or not receipt.is_file() or receipt.stat().st_size>32768:
+  raise SystemExit(message)
+ try:
+  failed=json.loads(receipt.read_bytes())
+ except (OSError,ValueError):
+  raise SystemExit(message)
+ if (not isinstance(failed,dict) or failed.get('state')!='failed'
+     or failed.get('contract')!=contract or failed.get('prefix')!=str(p)
+     or not re.fullmatch('[a-f0-9]{32}',str(failed.get('token')))):
+  raise SystemExit(message)
  stale=p.parent/('.'+p.name+'.stale-'+token)
- os.replace(p,stale)
- shutil.rmtree(stale,ignore_errors=True)
+ os.rename(p,stale)
  p.mkdir()
 with owner.open('x') as f:
  json.dump({'contract':contract,'token':token,'prefix':str(p),'state':'building'},f)

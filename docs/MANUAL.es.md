@@ -6446,17 +6446,18 @@ de APIs y conversaciones completas siguen en el registro de pendientes.
 
 ## Memoria del proyecto y retirada local
 
-La compilación local de Studio añade `KnowledgeService(scope, space="memory")` con
+Usa `KnowledgeService(scope, space="memory")` con
 Markdown en `agent-memory/`. El espacio predeterminado conserva `knowledge/`. Inicializa
-cada espacio explícitamente. Las notas v1 se actualizan al editarlas. La v2 conserva
-espacio, editor, origen y motivo. Consulta `history` y `revision` y usa `restore` con
+cada espacio explícitamente. Las notas v1 y v2 se actualizan al editarlas. La v3 conserva
+espacio, editor, origen y motivo y añade relaciones tipadas, estado epistémico opcional e ID de aprobación.
+Consulta la [guía de integración](ai/KNOWLEDGE_INTEGRATION.es.md). Consulta `history` y `revision` y usa `restore` con
 la revisión vigente. Archiva antes de usar `purge`. Esta operación borra el documento
 y sus versiones gestionadas. Auditoría, propuestas, respaldos e índices antiguos tienen
 retención independiente.
 
 La búsqueda admite text, semantic e hybrid. El vector local cubre vocabulario científico
 limitado en español e inglés. Python admite un codificador local con identidad de modelo y
-configuración. SQLite indexa fragmentos solapados por revisión. Reconstruye solo el índice
+configuración. SQLite indexa fragmentos Markdown por revisión. Reconstruye solo el índice
 derivado. Copia el proyecto cerrado con .lambdaforge y conserva el project_id explícito de
 pyproject.toml al trasladarlo. ApprovalService requiere revisión humana para las propuestas
 y limita su vigencia a 900 segundos.
@@ -6473,3 +6474,13 @@ dependencias de recuperación o una Execution local exacta. Confirma con plan_ha
 Los trabajos activos, desconocidos, retenidos o archivados quedan protegidos. El progreso
 se guarda en .lambdaforge/retirements. Reintenta con el mismo hash si coincide el alcance
 pendiente. Revisa de nuevo cualquier cambio de alcance.
+
+El extra `embeddings` permite enlazar un modelo local ya provisionado en CPU.
+`knowledge_index_status` informa de la cobertura. `knowledge_context` usa por defecto
+la memoria activa del proyecto. La [guía](ai/KNOWLEDGE_INTEGRATION.es.md) detalla
+los permisos MCP, la búsqueda alternativa por texto y los respaldos portátiles.
+
+Al aplicar `archive_job` pasa el `plan_hash` revisado. Si un entorno tiene un registro
+nativo de fallo coincidente, el reintento conserva el contenido anterior en cuarentena.
+Los directorios sin procedencia identificable siguen protegidos. La cuarentena ocupa
+espacio hasta su revisión.

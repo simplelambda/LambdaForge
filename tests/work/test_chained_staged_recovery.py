@@ -33,7 +33,7 @@ ROLES = (
 
 @pytest.fixture
 def chain(tmp_path, monkeypatch):
-    from lambdaforge.work import runner
+    from lambdaforge.work import run_executor, runner
 
     revision = ["origin"]
     monkeypatch.setattr(
@@ -41,6 +41,8 @@ def chain(tmp_path, monkeypatch):
         "_code_identity",
         lambda root: {"provider": "git", "revision": revision[0], "dirty": False},
     )
+    # Execution and Attempt must observe the same simulated checkout.
+    monkeypatch.setattr(run_executor, "_code_identity", runner._code_identity)
     profile = ClusterProfile(
         "fixture",
         transport="ssh",

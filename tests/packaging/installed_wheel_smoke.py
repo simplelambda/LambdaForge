@@ -106,6 +106,9 @@ def main() -> None:
         "share/lambdaforge/docs/ai/IMPLEMENTATION.es.md",
         "share/lambdaforge/docs/ai/FRAMEWORK_CONTRACTS.md",
         "share/lambdaforge/docs/ai/AGENT_GUIDE.es.md",
+        "share/lambdaforge/docs/ai/KNOWLEDGE_INTEGRATION.md",
+        "share/lambdaforge/docs/ai/KNOWLEDGE_INTEGRATION.es.md",
+        "share/lambdaforge/examples/knowledge_memory.py",
         "share/lambdaforge/examples/monitor.json",
     ):
         matches = tuple(

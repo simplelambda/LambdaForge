@@ -220,8 +220,7 @@ def test_failed_publication_is_diagnosed_not_ready_and_gc_respects_references(tm
     assert root.exists() and bundle.environment_id not in {v["name"] for v in plan["candidates"]}
     eligible = StorageOperations.gc(descriptor(tmp_path), {})
     assert bundle.environment_id in {v["name"] for v in eligible["candidates"]}
-    # Even without manual GC, a subsequent build under the exclusive build lease
-    # safely recycles an unsealed failed/interrupted prefix instead of deadlocking forever.
+    # A recorded failed build remains intact in quarantine during a fresh retry.
     assert _tree(root) == before
     recovered = provider
     recovered.broken = False
@@ -229,6 +228,8 @@ def test_failed_publication_is_diagnosed_not_ready_and_gc_respects_references(tm
         profile, RuntimeCheckedTransport(), bundle, remote_bundle_dir=bundle.directory
     ).reused
     assert (root / ".lambdaforge-environment.json").exists()
+    (quarantined,) = root.parent.glob(f".{root.name}.stale-*")
+    assert _tree(quarantined) == before
 
 
 def test_published_broken_prefix_is_detected_and_never_modified(tmp_path: Path):

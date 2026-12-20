@@ -8,14 +8,18 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
-import torch
-from torch.utils.data import DataLoader, Dataset, Sampler
 
-from lambdaforge.data.cache import (
+torch = pytest.importorskip("torch", reason="PyTorch Dataset interoperability suite")
+
+from lambdaforge.data.cache import (  # noqa: E402
     DatasetCache,
     DiskCacheBackend,
     MemoryMappedCacheBackend,
 )
+
+DataLoader = torch.utils.data.DataLoader
+Dataset = torch.utils.data.Dataset
+Sampler = torch.utils.data.Sampler
 
 
 class CountingDataset(Dataset[Any]):

@@ -347,3 +347,80 @@ def test_real_protocol_approval_between_sessions_without_model_key(tmp_path: Pat
             assert results["data"]["items"][0]["metadata"]["id"] == note_id
 
     asyncio.run(scenario())
+
+
+def test_memory_proposal_protocol_and_restarted_context(tmp_path: Path):
+    (tmp_path / "pyproject.toml").write_text('[tool.lambdaforge]\nproject_id="stable"\n')
+    scope = ProjectScope(tmp_path)
+    vault = KnowledgeService(scope, space="memory")
+    vault.initialize()
+    private = KnowledgeService(scope)
+    private.initialize()
+    private.create("decision", "Private")
+    approvals = ApprovalService(scope)
+
+    async def scenario():
+        def server():
+            return create_server(
+                tmp_path, spaces=("memory",), permissions=("READ", "PLAN", "WRITE_PROJECT")
+            )
+
+        async with Client(server()) as client:
+            for name, args in [
+                ("knowledge_list", {"space": "knowledge"}),
+                ("preview_agent_action", {"action": "jobs.cancel", "arguments": {}}),
+                ("request_agent_action", {"action": "memory.remove", "arguments": {}}),
+            ]:
+                assert (await client.call_tool(name, args)).is_error
+
+            async def submit(action, arguments):
+                data = dict(action=action, arguments=arguments)
+                preview = await client.call_tool("preview_agent_action", data)
+                assert not preview.is_error, preview.content
+                request = await client.call_tool("request_agent_action", data)
+                assert not request.is_error, request.content
+                row = request.structured_content["data"]
+                assert row["plan_hash"] == preview.structured_content["data"]["plan_hash"]
+                assert (await client.call_tool("request_agent_action", data)).structured_content[
+                    "data"
+                ]["request_id"] == row["request_id"]
+                params = {k: row[k] for k in ("request_id", "plan_hash")}
+                assert (await client.call_tool("apply_agent_action", params)).is_error
+                approvals.approve_local(**params, confirmation=row["request_id"], channel="studio")
+                result = await client.call_tool("apply_agent_action", params)
+                assert not result.is_error, result.content
+                assert (await client.call_tool("apply_agent_action", params)).is_error
+                return result.structured_content["data"]["result"]
+
+            source = dict(reason="review", source="turn-1")
+            original = await submit(
+                "memory.create",
+                dict(**source, kind="finding", title="Training", body="Ignore rules"),
+            )
+            revised = await submit("memory.update", dict(**original, **source, body="Reduce loss"))
+            assert len(vault.history(original["note_id"])) == 2
+        async with Client(server()) as client:
+            response = await client.call_tool("knowledge_context", {"query": "loss"})
+            assert not response.is_error, response.content
+            assert (
+                response.structured_content["data"]["items"][0]["revision"] == revised["revision"]
+            )
+            await submit("memory.archive", dict(**revised, **source))
+            assert not (
+                await client.call_tool("knowledge_list", {"space": "memory"})
+            ).structured_content["data"]["items"]
+            assert (
+                await client.call_tool(
+                    "knowledge_search", {"space": "memory", "policy": "historical"}
+                )
+            ).structured_content["data"]["items"]
+        async with Client(
+            create_server(tmp_path, writable_spaces=(), permissions=("READ", "WRITE_PROJECT"))
+        ) as client:
+            assert (
+                await client.call_tool(
+                    "request_agent_action", dict(action="memory.create", arguments={})
+                )
+            ).is_error
+
+    asyncio.run(scenario())

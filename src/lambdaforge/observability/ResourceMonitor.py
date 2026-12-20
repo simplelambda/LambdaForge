@@ -34,9 +34,11 @@ class ResourceMonitor:
             "threads": self._process.num_threads(),
         }
         try:
-            import torch
+            from importlib import import_module
+
+            torch = import_module("torch")
         except ImportError:
-            torch = None  # type: ignore[assignment]
+            torch = None
         if torch is not None and torch.cuda.is_available():
             device = torch.cuda.current_device()
             payload.update(

@@ -2085,3 +2085,25 @@ Codex y Antigravity pidieron autenticación. El traslado utilizó dos perfiles l
 desechables. Siguen sin verificarse las sesiones con cuentas reales, la investigación
 prolongada y los equipos independientes. Solo un recibo nativo suficiente puede
 resolver una operación de resultado desconocido.
+
+### 20 de diciembre de 2026 · Candidato de memoria de proyecto
+
+El [informe técnico](KNOWLEDGE_INTEGRATION.es.md) detalla contratos, migración,
+benchmark y pasos para AIStudio. El candidato `0.19.0+memory.1` se construye en una
+copia temporal con `tools/build_memory_wheel.py`. La versión oficial sigue en 0.19.0.
+
+En local pasaron 192 pruebas del núcleo, 177 de la selección nativa y 44 de recuperación
+y aislamiento. Las tres omisiones nativas corresponden al cliente Codex opcional y
+dos módulos de protocolo. Estos últimos se ejecutaron con el SDK oficial en la prueba
+de rueda instalada, con 49 pruebas superadas. Se añadieron y probaron otros tres casos
+de migración de Markdown antiguo. Las selecciones se solapan. El backend Linux de Studio
+superó 81 pruebas en una copia con la nueva rueda y la huella correspondiente.
+La aplicación de escritorio sigue utilizando su versión previa.
+
+La [CI de la revisión original](https://github.com/simplelambda/LambdaForge/actions/runs/50511519419)
+falló en colección y tipos. Se separó la validación sin Torch de las pruebas con Torch
+para CPU, y se añadieron pruebas MCP y de instalación. Ruff, mypy y la colección ligera
+pasaron localmente. La ejecución general se interrumpió al 23 %. Los fallos observados
+se corrigieron y se comprobaron por grupos. Quedan pendientes la ejecución completa,
+la nueva CI remota, la interfaz de escritorio, el cliente Codex autenticado y los
+clústeres físicos.

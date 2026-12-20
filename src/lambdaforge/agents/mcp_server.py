@@ -59,6 +59,8 @@ def create_server(
     toolsets: tuple[str, ...] = ("core", "work", "knowledge"),
     allow_project_code: bool = False,
     permissions: tuple[Permission, ...] = ("READ", "PLAN"),
+    spaces: tuple[str, ...] = ("knowledge", "memory"),
+    writable_spaces: tuple[str, ...] | None = None,
 ) -> Any:
     """Fixed toolset per process: interoperable with clients lacking dynamic tool-list updates."""
     if set(toolsets) - TOOLSETS:
@@ -70,7 +72,12 @@ def create_server(
     from mcp.types import ToolAnnotations
 
     services = AgentServices(
-        project, allow_project_code=allow_project_code, toolsets=toolsets, permissions=permissions
+        project,
+        allow_project_code=allow_project_code,
+        toolsets=toolsets,
+        permissions=permissions,
+        spaces=spaces,
+        writable_spaces=writable_spaces,
     )
     server = MCPServer(
         "LambdaForge",
@@ -306,10 +313,13 @@ def _protocol_tool(function: Any, identifier: str) -> Any:
     # SDK 2.3 derives a fresh model for dataclasses, dropping Annotated schema overrides.
     # Use its public BaseModel output contract, never mutate private tool-manager fields.
     envelope_hints = get_type_hints(AgentResponse)
+    definitions: dict[str, Any] = {
+        item.name: (envelope_hints[item.name], ...) for item in fields(AgentResponse)
+    }
     output_model = create_model(
         "AgentOutput_" + identifier.replace(".", "_"),
         __config__=ConfigDict(json_schema_extra=response_schema(identifier)),
-        **{item.name: (envelope_hints[item.name], ...) for item in fields(AgentResponse)},
+        **definitions,
     )
     result_annotation = Annotated[CallToolResult, output_model]
     call.__annotations__ = {**hints, "return": result_annotation}

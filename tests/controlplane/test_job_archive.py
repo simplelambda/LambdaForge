@@ -300,3 +300,16 @@ def test_archived_native_study_reads_download_exports_and_extends(
         ]["availability"]
         == "retained"
     )
+
+
+def test_apply_checks_exact_reviewed_plan_under_lock(tmp_path):
+    policy = ArchivePolicy(str(tmp_path / "bulk/{job_id}"), mode="move")
+    jobs, job, origin = local_job(tmp_path, policy=policy)
+    preview = jobs.archive_job(job)
+    (origin / "work/payload.txt").write_text("different size after review")
+    with pytest.raises(ValueError, match="plan changed"):
+        jobs.archive_job(job, dry_run=False, plan_hash=preview.plan_hash)
+    assert origin.is_dir()
+    current = jobs.archive_job(job)
+    assert jobs.archive_job(job, dry_run=False, plan_hash=current.plan_hash).verified
+    assert jobs.archive_job(job, dry_run=False, plan_hash=current.plan_hash).state == "archived"

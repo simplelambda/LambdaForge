@@ -53,6 +53,10 @@ jobs:
           '
       - name: Install lightweight wheel without torch/lightning/textual
         run: pip install dist/*.whl
+      - name: Verify installed API, packaged resources and memory example
+        run: |
+          python -I tests/packaging/installed_wheel_smoke.py
+          python -I examples/knowledge_memory.py
       - name: Verify lightweight CLI and non-ML acceptance
         run: |
           python -m lambdaforge --json
@@ -69,5 +73,30 @@ jobs:
       - run: pip install -e ".[dev]"
       - name: Verify full test collection baseline (0 errors)
         run: pytest --collect-only -q
+
+  memory-and-protocol:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[agents]" pytest
+      - run: python -m pytest tests/agents/test_knowledge_scope.py tests/agents/test_knowledge_archive.py tests/agents/test_agent_memory.py tests/agents/test_memory*.py tests/agents/test_approvals.py tests/agents/test_mcp_protocol.py tests/agents/test_http_protocol.py -q
+
+  torch-interoperability:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest --collect-only -q
+      - run: python -m pytest tests/datasets/test_dataset_cache.py tests/test_persistent_cache_hardening.py tests/work/test_work_cuda_012.py -q
       - name: Run core regression suites
         run: pytest tests/test_environment_manifest.py tests/controlplane/test_project_isolation.py tests/datasets/test_published_work_inputs.py tests/test_authoring_effect_contracts.py tests/work/test_study_observability_012.py tests/products/ tests/cli/ -q

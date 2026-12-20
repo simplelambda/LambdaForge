@@ -22,11 +22,51 @@ EXAMPLES = (
     ("Sesgo de muestreo", "La cohorte incluye pocos adultos mayores.", "underrepresented elderly"),
     ("Memoria", "Agotar la memoria de la GPU.", "GPU memory"),
     ("Validación", "Comprobar todas las semillas.", "validation seeds"),
+    (
+        "Early stopping",
+        "Use validation loss to terminate training after patience epochs.",
+        "parada temprana del entrenamiento",
+    ),
+    (
+        "Attention",
+        "Multi-head self attention uses a causal mask to hide future tokens.",
+        "causal mask",
+    ),
+    (
+        "Artifact storage",
+        "Verify the checksum before moving an artifact to cold storage.",
+        "integridad del archivo transferido",
+    ),
+    ("Interrupción", "El Job se interrumpió por falta de espacio en disco.", "out of disk space"),
+    ("Semilla", "Preservar la semilla al reintentar un Run.", "retry random seed"),
+    ("GPU reservation", "The scheduler assigns a GPU lease per worker.", "GPU lease"),
+    (
+        "Optimización",
+        "Descenso de gradiente con acumulación de lotes pequeños.",
+        "gradient accumulation",
+    ),
+    ("Resultado", "La métrica AUROC cayó al excluir el centro norte.", "AUROC"),
+    ("Provenance", "Pin the dataset version when comparing model revisions.", "dataset version"),
+    (
+        "Batch norm",
+        "Freeze batch normalization statistics at inference.",
+        "normalización en inferencia",
+    ),
+    ("Control de acceso", "Rechazar rutas simbólicas al abrir el cuaderno.", "symlink protection"),
+    ("Memory leak", "Unreleased Python objects increased resident RAM.", "memory leak"),
+)
+NEGATIVES = (
+    "reglas del ajedrez",
+    "ocean salinity",
+    "GPU mineral extraction",
+    "validación de pasaportes",
 )
 
 
 def benchmark(snapshot: Path | None, count: int) -> dict:
-    from lambdaforge.agents.semantic import MODEL
+    import resource
+
+    from lambdaforge.agents.embeddings import EmbeddingConfig, register_local_model
 
     results = {}
     with tempfile.TemporaryDirectory() as root:
@@ -36,50 +76,67 @@ def benchmark(snapshot: Path | None, count: int) -> dict:
         notes.initialize()
         for title, body, _ in EXAMPLES:
             notes.create("finding", title, body=body)
+        started = perf_counter()
+        notes.reindex()
+        results["lexical_index_s"] = round(perf_counter() - started, 4)
 
-        def evaluate(model, encoder=None):
-            started = perf_counter()
-            correct = 0
+        def evaluate(name, mode, threshold=0.0):
+            ranks = []
+            latencies = []
             for title, _, query in EXAMPLES:
-                page = notes.search(query, mode="semantic", model=model, encoder=encoder, limit=1)
+                started = perf_counter()
+                page = notes.search(query, mode=mode, limit=3, min_similarity=threshold)
                 assert not page["warnings"], page["warnings"]
-                if page["items"] and page["items"][0]["metadata"]["title"] == title:
-                    correct += 1
-            results[model] = {
-                "top1": correct,
-                "queries": len(EXAMPLES),
-                "seconds": round(perf_counter() - started, 3),
+                latencies.append(perf_counter() - started)
+                matches = [row["metadata"]["title"] for row in page["items"]]
+                ranks.append(matches.index(title) + 1 if title in matches else 0)
+            hits = sum(bool(n) for n in ranks)
+            results[name] = {
+                "recall@3": hits / len(ranks),
+                "precision@3": round(hits / (3 * len(ranks)), 3),
+                "mrr@3": round(sum(1 / n for n in ranks if n) / len(ranks), 3),
+                "unanswered_with_hits": sum(
+                    bool(notes.search(q, mode=mode, min_similarity=threshold)["items"])
+                    for q in NEGATIVES
+                ),
+                "mean_ms": round(1000 * sum(latencies) / len(ranks), 2),
+                "peak_rss_mib": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1),
             }
 
-        evaluate(MODEL)
+        evaluate("lexical", "text")
+        started = perf_counter()
+        notes.index_embeddings()
+        results["concept_index_s"] = round(perf_counter() - started, 4)
+        evaluate("concepts", "semantic")
+        evaluate("concept_hybrid", "hybrid")
         if snapshot:
             os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", CUDA_VISIBLE_DEVICES="")
-            from sentence_transformers import SentenceTransformer
-
-            sentence_model = SentenceTransformer(
-                str(snapshot.resolve(strict=True)),
-                device="cpu",
-                local_files_only=True,
-                trust_remote_code=False,
+            config = EmbeddingConfig(
+                "local", "Qwen3-Embedding-0.6B", snapshot.name, 1024, batch_size=8
             )
-            sentence_model.max_seq_length = 256
-            evaluate(
-                snapshot.name + ":max256:normalized:v1",
-                lambda text: sentence_model.encode(
-                    text, normalize_embeddings=True, show_progress_bar=False
-                ).tolist(),
-            )
-        for i in range(count):
-            notes.create("finding", f"Report {i}", body=f"Offline inference GPU time batch {i}.")
-        if count:
+            register_local_model(config, snapshot)
+            notes.configure(config)
+            started = perf_counter()
+            notes.index_embeddings()
+            results["neural_index_with_load_s"] = round(perf_counter() - started, 4)
+            evaluate("neural", "semantic")
+            evaluate("neural_hybrid", "hybrid")
+            evaluate("neural_hybrid_0.5", "hybrid", 0.5)
+            notes.configure(EmbeddingConfig())
+        total = len(EXAMPLES)
+        for size in sorted({100, 1000, 10000, count}):
+            if size > count or size <= total:
+                continue
+            for i in range(total, size):
+                notes.create(
+                    "finding", f"Report {i}", body=f"Offline GPU inference latency batch {i}."
+                )
+            total = size
             for name in ("cold", "warm"):
                 started = perf_counter()
-                hits = notes.search("GPU", mode="hybrid")["items"]
-                assert hits
-                results[name] = {
-                    "notes": count + len(EXAMPLES),
-                    "seconds": round(perf_counter() - started, 3),
-                }
+                assert notes.search("GPU", mode="hybrid")["items"]
+                results[f"{size}_{name}"] = round(perf_counter() - started, 4)
+            print(json.dumps(results), flush=True)
     return results
 
 

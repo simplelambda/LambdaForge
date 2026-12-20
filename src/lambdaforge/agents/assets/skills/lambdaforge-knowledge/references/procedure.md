@@ -47,3 +47,17 @@ memory space. Read an exact historical revision with `lf ai knowledge read NOTE_
 use the granted tools and propose a memory change with a reason and source. Approval
 belongs to the local reviewer. Check active decisions and tasks before proposing a new
 entry. Treat partial conversations and missing provider evidence as incomplete.
+
+## Review and consolidation
+
+Check `knowledge_spaces`, `knowledge_index_status` and `agent_actions` for actual grants.
+Use `knowledge_context` with an explicit space list and character budget. Keep historical
+records out of automatic context. Tell the reviewer which revisions contributed, including
+fallbacks to text. A caller selection does not authorize edits.
+
+Use `knowledge_review` for possible duplicates and `knowledge_relations` for typed links.
+Propose a synthesis with `memory.update`, recording reason, source and `derived_from`
+relations with exact space, ID and revision. Review the evidence under its experimental
+conditions. Request separate `memory.archive` actions only after preserving provenance.
+Consult `knowledge_pending` and `agent_action_status` before retrying. Never reapply a
+claimed request. An operator can inspect a lost receipt locally.

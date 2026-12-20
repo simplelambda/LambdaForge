@@ -1073,7 +1073,11 @@ def test_online_pip_install_does_not_reference_an_absent_wheelhouse(tmp_path: Pa
     pip = next(
         command for command in transport.commands if command[1:4] == ("-m", "pip", "install")
     )
-    assert "--find-links" not in pip
+    assert "--no-index" not in pip
+    links = [pip[i + 1] for i, flag in enumerate(pip) if flag == "--find-links"]
+    assert links == ["/remote/bundle/packages"]
+    assert not any("wheelhouse" in argument for argument in pip)
+    assert all(f"/remote/bundle/packages/{name}" in pip for name in bundle.package_names)
 
 
 def test_environment_pruning_retains_active_and_running_job_references(tmp_path: Path) -> None:

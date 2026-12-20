@@ -3,7 +3,6 @@
 from pathlib import Path
 
 import pytest
-import torch
 import yaml
 
 from lambdaforge.work import WorkConfig, WorkRunner
@@ -11,7 +10,7 @@ from lambdaforge.work import WorkConfig, WorkRunner
 
 @pytest.mark.cuda
 def test_work_executes_and_records_a_cuda_metric(tmp_path: Path) -> None:
-    if not torch.cuda.is_available():
+    if not pytest.importorskip("torch").cuda.is_available():
         pytest.skip("CUDA is unavailable to this Python/PyTorch environment.")
     source = tmp_path / "cuda.yaml"
     source.write_text(

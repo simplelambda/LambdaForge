@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import torch
 import yaml
 
 from lambdaforge.controlplane.ClusterCatalog import ClusterCatalog
@@ -97,7 +96,7 @@ class BundleFixture:
 def test_prepared_provider_runs_native_work_and_observes_exact_results(
     tmp_path: Path, gpu: bool, allocated: bool
 ) -> None:
-    if gpu and not torch.cuda.is_available():
+    if gpu and not pytest.importorskip("torch").cuda.is_available():
         pytest.skip("Actual local CUDA is unavailable")
     _control, shard, original = prepared_shard(tmp_path)
     source = tmp_path / "science.yaml"
